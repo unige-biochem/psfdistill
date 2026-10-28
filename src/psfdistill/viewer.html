@@ -63,6 +63,9 @@ td.grp, th.gl { border-left: 1px solid var(--border); }
 .l { text-align: left; }
 .foot { color: var(--faint); font-size: 12px; margin-top: 24px; }
 .empty { color: var(--muted); }
+.links { font-size: 14px; color: var(--muted); }
+.links a { color: var(--accent); text-decoration: none; }
+.links a:hover { text-decoration: underline; }
 </style>
 </head>
 <body>
@@ -77,6 +80,7 @@ td.grp, th.gl { border-left: 1px solid var(--border); }
   <div class="controls">
     <label>PSF <select id="key"></select></label>
     <label id="session-wrap">Session <select id="session"></select></label>
+    <span class="links" id="links"></span>
   </div>
   <div class="controls">
     <span class="seg" id="channels" role="group" aria-label="Channel"></span>
@@ -101,13 +105,15 @@ td.grp, th.gl { border-left: 1px solid var(--border); }
     <div class="card"><svg id="pz" viewBox="0 0 300 170"></svg></div>
   </div>
 
-  <h2>Measured and theoretical size</h2>
+  <h2>Measured and expected size</h2>
   <div class="table-wrap"><table id="tbl"></table></div>
-  <p class="sub" style="margin-top:8px;font-size:13px">Theory: the diffraction limit for a point source at the
+  <p class="sub" style="margin-top:8px;font-size:13px">Point source: the diffraction limit at the
     emission wavelength, 0.51 λ/NA laterally and 0.88 λ/(n − √(n² − NA²)) axially (widefield, and a
-    spinning disk, whose pinholes are about one Airy unit). The measured size also holds the bead's
-    own size and the pixel size, so it is normally larger. Shift: position of each channel's peak
-    relative to the reference channel; positive z is towards the last slice of the stack.</p>
+    spinning disk, whose pinholes are about one Airy unit). Expected: what a perfect objective gives
+    with these beads, the point source (as a Gaussian) blurred by a filled sphere of the bead's diameter
+    and, laterally, by the camera pixel; it is the one to compare the measured size with. Shift:
+    position of each channel's peak relative to the reference channel; positive z is towards the last
+    slice of the stack.</p>
   <p class="foot" id="foot"></p>
 </main>
 <script>
@@ -229,10 +235,12 @@ function profiles(s) {
 
 function table(s) {
   const head = `<thead><tr><th class="l" rowspan="2">Channel</th><th class="grp" colspan="3">FWHM, nm</th>
-    <th class="grp" colspan="3">Theory, nm</th><th class="grp" colspan="3">Shift from ${esc(s.reference)} nm, nm</th>
-    <th class="grp" colspan="3">Fit R²</th></tr><tr>${'<th class="gl">x</th><th>y</th><th>z</th>'.repeat(4)}</tr></thead>`;
+    <th class="grp" colspan="3">Expected${s.bead_nm ? `, ${fmt(s.bead_nm)} nm bead` : ''}, nm</th>
+    <th class="grp" colspan="3">Point source, nm</th><th class="grp" colspan="3">Shift from ${esc(s.reference)} nm, nm</th>
+    <th class="grp" colspan="3">Fit R²</th></tr><tr>${'<th class="gl">x</th><th>y</th><th>z</th>'.repeat(5)}</tr></thead>`;
+  const none = [null, null, null];
   const rows = s.channels.map((c) => `<tr><td class="l"><span class="chip"><span class="key" style="background:${colourOf(c.tag)}"></span>${esc(c.tag)} nm</span></td>
-    ${[c.fwhm_nm, c.theory_fwhm_nm || [null, null, null], c.shift_nm].map((v) =>
+    ${[c.fwhm_nm, c.expected_fwhm_nm || none, c.theory_fwhm_nm || none, c.shift_nm].map((v) =>
       v.map((x, i) => `<td${i ? '' : ' class="grp"'}>${fmt(x)}</td>`).join('')).join('')}
     ${c.r2.map((x, i) => `<td${i ? '' : ' class="grp"'}>${fmt(x, 3)}</td>`).join('')}</tr>`).join('');
   document.getElementById('tbl').innerHTML = head + `<tbody>${rows}</tbody>`;
@@ -256,8 +264,15 @@ function selectSession(name) {
   document.getElementById('channels').innerHTML = s.channels.map((c) =>
     `<button data-tag="${esc(c.tag)}" aria-pressed="false"><span class="chip"><span class="key" style="background:${colourOf(c.tag)}"></span>${esc(c.tag)} nm</span></button>`).join('');
   document.querySelectorAll('#channels button').forEach((b) => b.onclick = () => { state.channel = b.dataset.tag; render(); });
-  if (decodeURIComponent(location.hash.slice(1)) !== state.key) history.replaceState(null, '', '#' + state.key);
+  document.getElementById('links').innerHTML =
+    `<a href="${esc(s.folder_url)}" target="_top">Session folder</a> · <a href="${esc(s.raw_url)}" target="_top">raw data</a>`;
+  // SharePoint shows library HTML in a sandboxed srcdoc frame: reading the hash works, changing the URL throws
+  try { if (hashKey() !== state.key) history.replaceState(null, '', '#' + state.key); } catch (e) { /* sealed frame */ }
   render();
+}
+
+function hashKey() {
+  try { return decodeURIComponent(location.hash.slice(1)); } catch (e) { return ''; }
 }
 
 function init() {
@@ -276,10 +291,10 @@ function init() {
     document.getElementById('log').setAttribute('aria-pressed', log);
     render();
   };
-  const wanted = decodeURIComponent(location.hash.slice(1));
+  const wanted = hashKey();
   selectKey(keys.includes(wanted) ? wanted : keys[0]);
   window.addEventListener('hashchange', () => {
-    const k = decodeURIComponent(location.hash.slice(1));
+    const k = hashKey();
     if (keys.includes(k) && k !== state.key) selectKey(k);
   });
 }

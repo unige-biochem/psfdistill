@@ -25,16 +25,17 @@ import numpy as np
 import tifffile
 
 from . import __version__, beads as B, config, figures
-from .fit import fit_psf, theory_fwhm_nm
+from .fit import expected_fwhm_nm, fit_psf, theory_fwhm_nm
 from .session import Session, draft_yaml, sessions
 
 RAW_SKIP = {".xml", ".yaml", ".yml", ".md", ".txt", ".json", ".csv", ".png", ".url", ".lnk"}
 
 CSV_COLUMNS = ["session", "date", "scope", "objective", "path", "channel", "collar", "reference_channel",
-               "excitation_nm", "emission", "beads",
+               "excitation_nm", "emission", "beads", "bead_nm",
                "voxel_x_nm", "voxel_y_nm", "voxel_z_nm", "raw_voxel_x_nm", "raw_voxel_y_nm", "raw_voxel_z_nm",
                "fwhm_x_nm", "fwhm_y_nm", "fwhm_z_nm", "r2_x", "r2_y", "r2_z",
                "theory_fwhm_x_nm", "theory_fwhm_y_nm", "theory_fwhm_z_nm",
+               "expected_fwhm_x_nm", "expected_fwhm_y_nm", "expected_fwhm_z_nm",
                "centre_x_nm", "centre_y_nm", "centre_z_nm", "shift_x_nm", "shift_y_nm", "shift_z_nm",
                "method", "version"]
 
@@ -167,6 +168,17 @@ def selection_figure(s: Session, stack, beads, ref_index, meta) -> bytes:
 
 # --- 3 + 4. average, fit, write --------------------------------------------------------------
 
+def draw_cross_sections(s: Session) -> None:
+    """cross-sections.png from the session's psf_<tag>.tif and .json, in channel order."""
+    tags = sorted((f.stem.split("_")[1] for f in s.folder.glob("psf_*.json")), key=int)
+    docs = {t: json.loads((s.folder / f"psf_{t}.json").read_text(encoding="utf-8")) for t in tags}
+    psfs = [(t, tifffile.imread(s.folder / f"psf_{t}.tif")) for t in tags]
+    first = docs[tags[0]]
+    title = f"{s.scope}  {s.objective}  {s.path}  {s.date}  ({first['beads']} beads)"
+    png = figures.cross_sections(psfs, first["voxel_nm"], [docs[t]["fwhm_nm"] for t in tags], title)
+    write_if_changed(s.folder / "cross-sections.png", png)
+
+
 def run(s: Session, force: bool = False, p: B.Params | None = None) -> None:
     started = time.time()
     p = p or B.Params()
@@ -205,7 +217,7 @@ def run(s: Session, force: bool = False, p: B.Params | None = None) -> None:
         if "missing-channel" not in b.reasons:
             for r in b.reasons:
                 rejections[r] = rejections.get(r, 0) + 1
-    fits, psfs = {}, []
+    fits = {}
     for tag, idx in chans:
         f = fiji_out / f"psf_c{idx}.tif"
         with tifffile.TiffFile(f) as t:
@@ -214,12 +226,12 @@ def run(s: Session, force: bool = False, p: B.Params | None = None) -> None:
             xres = t.pages[0].tags["XResolution"].value
         voxel_nm = [1000 * xres[1] / xres[0], 1000 * xres[1] / xres[0], 1000 * float(ij.get("spacing", meta["voxel_um"][2]))]
         fits[tag] = (fit_psf(psf, voxel_nm), voxel_nm)
-        psfs.append((tag, psf))
         write_if_changed(s.folder / f"psf_{tag}.tif", f.read_bytes())
 
     ref_centre = np.array(fits[ref_tag][0]["centre_nm"])
     channels_yaml = y.get("channels") or {}
-    fwhms = []
+    bead_nm = y.get("bead_nm")
+    bead_nm = float(bead_nm) if isinstance(bead_nm, (int, float)) else None
     for tag, idx in chans:
         fit, voxel_nm = fits[tag]
         entry = channels_yaml.get(tag) or {}
@@ -228,12 +240,16 @@ def run(s: Session, force: bool = False, p: B.Params | None = None) -> None:
             # a filter written as centre/width, e.g. "ET525/50m": its centre
             m = re.search(r"(\d{3})/\d+", str(entry["emission"]))
             em = int(m.group(1)) if m else None
+        theory = theory_fwhm_nm(s.na, em, s.immersion, s.modality) if em and s.immersion else None
         doc = {
             "voxel_nm": voxel_nm,
             "raw_voxel_nm": raw_voxel_nm,
             "fwhm_nm": fit["fwhm_nm"],
             "r2": fit["r2"],
-            "theory_fwhm_nm": theory_fwhm_nm(s.na, em, s.immersion, s.modality) if em and s.immersion else None,
+            "theory_fwhm_nm": theory,
+            "bead_nm": bead_nm,
+            "expected_fwhm_nm": [round(v, 1) for v in expected_fwhm_nm(theory, bead_nm, raw_voxel_nm[:2])]
+            if theory and bead_nm is not None else None,
             "centre_nm": fit["centre_nm"],
             "shift_nm": (np.array(fit["centre_nm"]) - ref_centre).tolist(),
             "beads": n_beads,
@@ -251,9 +267,7 @@ def run(s: Session, force: bool = False, p: B.Params | None = None) -> None:
             "acquisition": {"file": file.name, "series": series},
         }
         write_if_changed(s.folder / f"psf_{tag}.json", (json.dumps(doc, indent=1) + "\n").encode("utf-8"))
-        fwhms.append(fit["fwhm_nm"])
-    title = f"{s.scope}  {s.objective}  {s.path}  {s.date}  ({n_beads} beads)"
-    write_if_changed(s.folder / "cross-sections.png", figures.cross_sections(psfs, fits[ref_tag][1], fwhms, title))
+    draw_cross_sections(s)
     # outputs are only rewritten when they change, so their mtimes cannot tell what is up to date: a stamp in work/ does
     stamp = s.work / "done"
     stamp.touch()
@@ -273,10 +287,11 @@ def table() -> None:
             row = {"session": s.name, "date": s.date, "scope": s.scope, "objective": s.objective, "path": s.path,
                    "channel": tag, "collar": y.get("collar", ""), "reference_channel": y.get("reference_channel", ""),
                    "excitation_nm": tag, "emission": ch.get("emission", ""), "beads": d["beads"],
+                   "bead_nm": "" if d.get("bead_nm") is None else f"{d['bead_nm']:g}",
                    "method": d["method"], "version": d["version"]}
             for key, col in (("voxel_nm", "voxel"), ("raw_voxel_nm", "raw_voxel"), ("fwhm_nm", "fwhm"),
-                             ("r2", "r2"), ("theory_fwhm_nm", "theory_fwhm"), ("centre_nm", "centre"),
-                             ("shift_nm", "shift")):
+                             ("r2", "r2"), ("theory_fwhm_nm", "theory_fwhm"), ("expected_fwhm_nm", "expected_fwhm"),
+                             ("centre_nm", "centre"), ("shift_nm", "shift")):
                 vals = d.get(key) or ["", "", ""]
                 for axis, v in zip("xyz", vals):
                     name = f"{col}_{axis}" if col == "r2" else f"{col}_{axis}_nm"

@@ -12,6 +12,7 @@ from __future__ import annotations
 import numpy as np
 from scipy import ndimage as ndi
 from scipy.optimize import curve_fit
+from scipy.special import erf
 
 FWHM_PER_SIGMA = 2 * np.sqrt(2 * np.log(2))
 
@@ -85,3 +86,48 @@ def theory_fwhm_nm(na: float, emission_nm: float, immersion: str, modality: str 
     else:
         lat, ax = 0.51 / np.sqrt(2) * emission_nm / na, 0.64 * emission_nm / axial_denominator
     return [float(lat), float(lat), float(ax)]
+
+
+def _kernel(t: np.ndarray, sigma: float, box: float) -> np.ndarray:
+    """A Gaussian of sigma convolved with a box of width `box` (0: no box), at t; unnormalised."""
+    if box <= 0:
+        return np.exp(-0.5 * (t / sigma) ** 2)
+    s = sigma * np.sqrt(2)
+    return erf((t + box / 2) / s) - erf((t - box / 2) / s)
+
+
+def _fwhm(x: np.ndarray, y: np.ndarray) -> float:
+    """Full width at half maximum of a single-peaked profile, half-maximum crossings interpolated."""
+    i, half = int(np.argmax(y)), y.max() / 2
+    left = i - np.argmax(y[i::-1] < half)
+    right = i + np.argmax(y[i:] < half)
+    xl = np.interp(half, [y[left], y[left + 1]], [x[left], x[left + 1]])
+    xr = np.interp(half, [y[right], y[right - 1]], [x[right], x[right - 1]])
+    return float(xr - xl)
+
+
+def expected_fwhm_nm(theory_nm: list[float], bead_nm: float, pixel_nm: list[float], step: float = 2.5) -> list[float]:
+    """FWHM [x, y, z] expected from a bead: the point-source PSF (a 3D Gaussian of the theory FWHMs),
+    convolved with a uniformly filled sphere of diameter bead_nm and, laterally, with the camera pixel
+    (pixel_nm = raw voxel x, y; z is point-sampled), measured numerically on the axis profiles.
+
+    The profile along one axis only needs the sphere integrated against the other two axes' kernels,
+    then convolved with that axis's kernel: exact, without building the 3D product."""
+    sigma = np.asarray(theory_nm, float) / FWHM_PER_SIGMA
+    boxes = [pixel_nm[0], pixel_nm[1], 0.0]
+    r = max(bead_nm / 2, 0.0)
+    g = np.arange(-r, r + step / 2, step) if r >= step else np.zeros(1)      # below one step: a point
+    uu, vv, ww = np.meshgrid(g, g, g, indexing="ij")
+    sphere = (uu ** 2 + vv ** 2 + ww ** 2 <= r ** 2 + 1e-9).astype(float)
+    out = []
+    for a in range(3):
+        b, c = [k for k in range(3) if k != a]
+        # weight of each slice of the sphere along axis a, seen through the kernels of axes b and c at 0
+        kb, kc = _kernel(g, sigma[b], boxes[b]), _kernel(g, sigma[c], boxes[c])
+        w = np.einsum("ijk,j,k->i", np.moveaxis(sphere, a, 0), kb, kc)    # moveaxis keeps b before c
+        half = 5 * sigma[a] + boxes[a] + r
+        t = np.arange(-half, half + step / 2, step)
+        prof = np.convolve(w, _kernel(t, sigma[a], boxes[a]), mode="full")
+        x = (np.arange(prof.size) - (prof.size - 1) / 2) * step
+        out.append(_fwhm(x, prof))
+    return out

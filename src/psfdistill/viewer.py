@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import json
 from pathlib import Path
+from urllib.parse import quote, unquote, urlsplit
 
 import numpy as np
 import tifffile
@@ -25,6 +26,15 @@ TEMPLATE = Path(__file__).with_name("viewer.html")
 def _b64(a: np.ndarray) -> str:
     q = np.round(np.clip(a, 0, 1) * 65535).astype("<u2")
     return base64.b64encode(q.tobytes()).decode("ascii")
+
+
+def folder_url(folder: Path) -> str:
+    """SharePoint's folder view of a library folder. A bare folder URL goes through a redirect that the
+    sealed frame mangles; AllItems.aspx?id=<server-relative path> does not."""
+    site = urlsplit(config.LIBRARY_URL)
+    rel = "/".join(folder.relative_to(config.LIBRARY).parts)
+    server_path = unquote(site.path) + "/" + rel
+    return f"{config.LIBRARY_URL}/Forms/AllItems.aspx?id={quote(server_path, safe='')}"
 
 
 def _session(s) -> dict | None:
@@ -57,7 +67,8 @@ def _session(s) -> dict | None:
                               "fit": [round(v, 5) for v in p["params"]], "fit_range": p["fit_range"]}
         channels.append({
             "tag": tag,
-            "fwhm_nm": d["fwhm_nm"], "theory_fwhm_nm": d.get("theory_fwhm_nm"), "shift_nm": d["shift_nm"],
+            "fwhm_nm": d["fwhm_nm"], "theory_fwhm_nm": d.get("theory_fwhm_nm"),
+            "expected_fwhm_nm": d.get("expected_fwhm_nm"), "shift_nm": d["shift_nm"],
             "r2": d["r2"],
             "xy": _b64(box),                                   # (z, y, x), z from low to high
             "xz": _b64(box[::-1, hx, :]),                      # z up: first row is the top
@@ -67,10 +78,11 @@ def _session(s) -> dict | None:
     y = s.yaml()
     return {
         "name": s.name, "key": f"{s.scope}|{s.objective}|{s.path}", "date": s.date,
-        "reference": str(y.get("reference_channel", "")), "beads": first["beads"],
+        "reference": str(y.get("reference_channel", "")), "beads": first["beads"], "bead_nm": first.get("bead_nm"),
         "voxel_nm": [vx, vy, vz], "crop": crop,
         "profile_half_nm": [round(3 * lat), round(3 * ax)],
         "method": first["method"], "version": first["version"],
+        "folder_url": folder_url(s.folder), "raw_url": folder_url(s.raw),
         "channels": channels,
     }
 

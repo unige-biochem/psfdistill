@@ -3,6 +3,7 @@
     uv run psfdistill               import the inbox, process every session not done yet, rebuild psf.csv
     uv run psfdistill run NAME...   (re)process the named sessions
     uv run psfdistill table         rebuild psf.csv only
+    uv run psfdistill figures [NAME...]  redraw cross-sections.png from the saved PSFs
     uv run psfdistill status        list the sessions and what they have
 """
 
@@ -23,7 +24,7 @@ def pending(s: Session) -> bool:
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="psfdistill", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", nargs="?", default="all", choices=["all", "run", "table", "status", "import"])
+    ap.add_argument("command", nargs="?", default="all", choices=["all", "run", "table", "status", "import", "figures"])
     ap.add_argument("names", nargs="*", help="session folder names (for run)")
     ap.add_argument("--force", action="store_true", help="re-export the acquisition even if cached")
     a = ap.parse_args(argv)
@@ -36,6 +37,11 @@ def main(argv=None) -> None:
         return
     if a.command == "import":
         pipeline.import_inbox()
+        return
+    if a.command == "figures":
+        for s in ([Session(config.PSF_ROOT / n) for n in a.names] or sessions()):
+            if any(s.folder.glob("psf_*.json")):
+                pipeline.draw_cross_sections(s)
         return
     if a.command == "run":
         for n in a.names:

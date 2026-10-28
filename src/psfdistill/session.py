@@ -92,6 +92,8 @@ class Session:
             problems.append(f"{self.scope} declares no objective {self.objective}")
         if self.path not in (ident.get("paths") or {}):
             problems.append(f"{self.scope} declares no path {self.path}")
+        if (self.folder / "session.yaml").exists() and not isinstance(self.yaml().get("bead_nm"), (int, float)):
+            problems.append("session.yaml has no numeric bead_nm: no expected FWHM")
         return problems
 
     def yaml(self) -> dict:
@@ -135,12 +137,14 @@ def draft_yaml(session: Session, meta: dict, acquisition_file: str, series: int)
         channels[tag] = entry
     reference = min(channels, key=lambda t: abs(int(t) - 488))
     doc = {
+        "beads": "TetraSpeck",
+        "bead_nm": 200,                     # the facility's beads: 200 nm TetraSpeck, always
         "reference_channel": reference,
         "acquisition": {"file": acquisition_file, "series": series},
         "channels": channels,
     }
     head = ("# Drafted by psfdistill from the raw metadata. Check it, and add what it cannot know:\n"
-            "# operator, beads, mounting, temperature_c, collar (if the objective has one; `unknown` if not noted), notes.\n")
+            "# operator, mounting, temperature_c, collar (if the objective has one; `unknown` if not noted), notes.\n")
     return head + yaml.safe_dump(doc, sort_keys=False, allow_unicode=True)
 
 

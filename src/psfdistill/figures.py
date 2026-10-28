@@ -22,57 +22,70 @@ def _png(fig) -> bytes:
     return buf.getvalue()
 
 
-def _section(psf: np.ndarray, voxel_nm, view: str, half_lat_nm: float, half_ax_nm: float, step_nm: float):
-    """Central plane through the box centre, resampled to square pixels of step_nm."""
+def _section(psf: np.ndarray, view: str, h_lat: int, h_ax: int) -> np.ndarray:
+    """Central plane through the box centre, cropped to +-h voxels; raw voxels, no resampling."""
     nz, ny, nx = psf.shape
-    vx, vy, vz = voxel_nm
+    cz, cy, cx = nz // 2, ny // 2, nx // 2
     if view == "XY":
-        plane, (sv, sh), (hv, hh) = psf[nz // 2], (vy, vx), (half_lat_nm, half_lat_nm)
-    elif view == "XZ":
-        plane, (sv, sh), (hv, hh) = psf[:, ny // 2, :], (vz, vx), (half_ax_nm, half_lat_nm)
-    else:
-        plane, (sv, sh), (hv, hh) = psf[:, :, nx // 2], (vz, vy), (half_ax_nm, half_lat_nm)
-    cv, ch = plane.shape[0] / 2, plane.shape[1] / 2
-    rows = cv + (np.arange(-hv, hv + step_nm / 2, step_nm)) / sv
-    cols = ch + (np.arange(-hh, hh + step_nm / 2, step_nm)) / sh
-    rr, cc = np.meshgrid(rows, cols, indexing="ij")
-    img = ndi.map_coordinates(plane.astype(np.float64), [rr, cc], order=1, mode="constant")
+        return psf[cz, cy - h_lat:cy + h_lat + 1, cx - h_lat:cx + h_lat + 1]
+    plane = psf[:, cy, :] if view == "XZ" else psf[:, :, cx]
     # z up, as one looks at a sample from the side: a channel focusing higher sits higher
-    return img if view == "XY" else img[::-1]
+    return plane[cz - h_ax:cz + h_ax + 1, cx - h_lat:cx + h_lat + 1][::-1]
+
+
+def _zoom(lateral_voxels: int, max_px: int, v_lat: float, v_ax: float) -> tuple[int, int]:
+    """Integer screen pixels per voxel, laterally and axially: as large as fits, with the true aspect
+    (axial factor = lateral factor x v_ax / v_lat) to within 3 % if any factor allows it."""
+    best = None
+    for k in range(max(1, max_px // lateral_voxels), 0, -1):
+        kz = max(1, round(k * v_ax / v_lat))
+        err = abs(kz / k / (v_ax / v_lat) - 1)
+        if err <= 0.03:
+            return k, kz
+        if best is None or err < best[2] - 1e-9:
+            best = (k, kz, err)
+    return best[:2]
 
 
 def cross_sections(psfs: list[tuple[str, np.ndarray]], voxel_nm, fwhm_nm: list[list[float]], title: str) -> bytes:
-    """One column per channel; XY, XZ and YZ through the box centre, square pixels, same scale."""
+    """One column per channel; XY, XZ and YZ through the box centre, same scale. Every voxel is a block
+    of whole pixels pasted 1:1 (the page shows images at file size and cannot ask for pixelated scaling)."""
+    vx, vy, vz = voxel_nm
     lat = max(f[0] for f in fwhm_nm)
     ax_ = max(f[2] for f in fwhm_nm)
     half_lat = max(3 * lat, 1000.0)
     half_ax = max(3 * ax_, 2 * half_lat)
+    h_lat, h_ax = int(np.ceil(half_lat / vx)), int(np.ceil(half_ax / vz))
     n = len(psfs)
-    col_px = PAGE_WIDTH_PX / n
-    step = 2 * half_lat / (col_px * 0.92)
-    h_xy, h_z = 2 * half_lat / step, 2 * half_ax / step
-    top, label = 34, 14
-    height = top + 3 * label + h_xy + 2 * h_z + 8
-    fig = plt.figure(figsize=(PAGE_WIDTH_PX / 100, height / 100), facecolor="white")
+    col_px = PAGE_WIDTH_PX // n
+    k, kz = _zoom(2 * h_lat + 1, int(col_px * 0.92), vx, vz)
+    w, h_xy, h_z = (2 * h_lat + 1) * k, (2 * h_lat + 1) * k, (2 * h_ax + 1) * kz
+    top, label, bottom = 34, 14, 8
+    height = top + 3 * label + h_xy + 2 * h_z + bottom
+    fig = plt.figure(figsize=(PAGE_WIDTH_PX / 100, height / 100), dpi=100, facecolor="white")
     fig.text(0.5, 1 - 10 / height, title, ha="center", va="top", fontsize=9)
+    cmap = plt.get_cmap("magma")
     for i, (tag, psf) in enumerate(psfs):
+        x0 = i * col_px + (col_px - w) // 2
         y = top
-        for view, h in (("XY", h_xy), ("XZ", h_z), ("YZ", h_z)):
-            img = _section(psf, voxel_nm, view, half_lat, half_ax, step)
+        for view, kv, rows_px in (("XY", k, h_xy), ("XZ", kz, h_z), ("YZ", kz, h_z)):
+            img = _section(psf, view, h_lat, h_ax)
             img = img / max(img.max(), 1e-12)
-            x0 = i * col_px + 0.04 * col_px
-            ax = fig.add_axes([x0 / PAGE_WIDTH_PX, 1 - (y + label + h) / height, 0.92 * col_px / PAGE_WIDTH_PX, h / height])
-            ax.imshow(img, cmap="magma", vmin=0, vmax=1, interpolation="nearest", aspect="equal")
-            ax.axhline(img.shape[0] / 2 - 0.5, color="white", lw=0.4, alpha=0.35)
-            ax.axvline(img.shape[1] / 2 - 0.5, color="white", lw=0.4, alpha=0.35)
-            ax.set_xticks([]), ax.set_yticks([])
-            fig.text((x0 + 2) / PAGE_WIDTH_PX, 1 - (y + label - 3) / height,
-                     f"{tag} nm  {view}" if view == "XY" else view, fontsize=7.5, va="bottom")
+            rgb = cmap(np.clip(img, 0, 1))[..., :3]
+            rgb = np.repeat(np.repeat(rgb, kv, 0), k, 1)
+            # crosshair through the middle of the centre voxel
+            r, c = rgb.shape[0] // 2, rgb.shape[1] // 2
+            rgb[r, :] = 0.65 * rgb[r, :] + 0.35
+            rgb[:, c] = 0.65 * rgb[:, c] + 0.35
             if view == "XY" and i == 0:
-                bar_px = 1000 / step
-                ax.plot([3, 3 + bar_px], [img.shape[0] - 4] * 2, color="white", lw=2)
-                ax.text(3 + bar_px / 2, img.shape[0] - 7, "1 µm", color="white", fontsize=6.5, ha="center")
-            y += label + h
+                bar = int(round(1000 / vx * k))
+                rgb[-6:-4, 4:4 + bar] = 1.0
+                fig.text((x0 + 4 + bar / 2) / PAGE_WIDTH_PX, 1 - (y + label + rows_px - 8) / height, "1 µm",
+                         color="white", fontsize=6.5, ha="center", va="bottom")
+            fig.figimage(rgb, xo=x0, yo=height - (y + label + rows_px), origin="upper", resize=False)
+            fig.text((x0 + 1) / PAGE_WIDTH_PX, 1 - (y + label - 3) / height,
+                     f"{tag} nm  {view}" if view == "XY" else view, fontsize=7.5, va="bottom")
+            y += label + rows_px
     return _png(fig)
 
 
