@@ -1,0 +1,26 @@
+"""Where things are. The pipeline runs on the facility PC only, so paths are hard-coded."""
+
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+
+# The SharePoint library, synced by OneDrive: every write is an upload, so write only on change.
+LIBRARY = Path(r"E:\Université de Genève\biochem-ipa - Documents")
+PSF_ROOT = LIBRARY / "data" / "psf"
+
+# The site repository: its scope pages carry the identity blocks (objectives, paths).
+SITE_REPO = Path(r"F:\user-projects\code\common\sharepoint-biochem-ipa")
+EQUIPMENT = SITE_REPO / "content" / "equipment"
+
+# New bead acquisitions are dropped here, one folder per session, named as in the library.
+INBOX = Path(r"I:\common\sharepoint-biochem-psf-distill")
+INBOX_IGNORED = {"previous-distilled"}
+
+# Intermediate files (the exported stack, bead tables, Fiji outputs). Disposable.
+WORK = REPO / "work"
+
+# Fiji, assembled by jgo with pinned versions.
+FIJI_LAUNCHER = REPO / "fiji" / "launcher" / "run_fiji.py"
+FIJI_VERSION = "2.18.0"
+FIJI_DEPS = ["ch.epfl.biop:bigdataviewer-biop-tools:0.24.2"]
+FIJI_HEAP = "12G"

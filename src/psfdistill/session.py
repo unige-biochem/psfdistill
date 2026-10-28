@@ -1,0 +1,158 @@
+"""A PSF session: one objective, on one light path, on one scope, on one day.
+
+The folder name carries the key, `<date>_<lab>_<kind>_<name>_<objective>_<path>`; the scope's
+identity block (front matter of its page in the site repository) says which objectives and paths
+exist; `session.yaml`, written by hand, says what the metadata cannot.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
+
+from . import config
+from .fit import IMMERSION_INDEX
+
+OBJECTIVE_TAG = re.compile(r"^(\d+)x-(\d{3})-(air|oil|water|glycerol|silicone|multi)(-b)?$")
+
+
+@dataclass
+class Session:
+    folder: Path
+
+    @property
+    def name(self) -> str:
+        return self.folder.name
+
+    @property
+    def parts(self) -> list[str]:
+        parts = self.name.split("_")
+        if len(parts) != 6 or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", parts[0]):
+            raise ValueError(f"{self.name}: not <date>_<lab>_<kind>_<name>_<objective>_<path>")
+        return parts
+
+    date = property(lambda s: s.parts[0])
+    scope = property(lambda s: "_".join(s.parts[1:4]))
+    objective = property(lambda s: s.parts[4])
+    path = property(lambda s: s.parts[5])
+
+    @property
+    def raw(self) -> Path:
+        return self.folder / "raw"
+
+    @property
+    def work(self) -> Path:
+        return config.WORK / self.name
+
+    def raw_mtime(self) -> float:
+        return max((f.stat().st_mtime for f in self.raw.rglob("*") if f.is_file()), default=0)
+
+    def input_mtime(self) -> float:
+        """Latest change to what the analysis reads: raw/ and session.yaml."""
+        y = self.folder / "session.yaml"
+        return max(self.raw_mtime(), y.stat().st_mtime if y.exists() else 0)
+
+    @property
+    def na(self) -> float:
+        return int(OBJECTIVE_TAG.match(self.objective).group(2)) / 100
+
+    @property
+    def immersion(self) -> str | None:
+        imm = OBJECTIVE_TAG.match(self.objective).group(3)
+        if imm == "multi":
+            imm = self.yaml().get("collar")
+        return imm if imm in IMMERSION_INDEX else None      # a multi-immersion collar left `unknown`: no theory
+
+    @property
+    def modality(self) -> str:
+        # a spinning disk's pinholes are about one Airy unit: widefield-like resolution
+        return "confocal" if self.path.startswith("confocal") else "widefield"
+
+    @staticmethod
+    def identity_of(scope: str) -> dict:
+        text = (config.EQUIPMENT / f"{scope}.md").read_text(encoding="utf-8")
+        return yaml.safe_load(text.split("---")[1]) or {}
+
+    def identity(self) -> dict:
+        return self.identity_of(self.scope)
+
+    def check(self) -> list[str]:
+        """Problems with the key against the scope's identity block; empty when fine."""
+        problems = []
+        if not OBJECTIVE_TAG.match(self.objective):
+            problems.append(f"objective tag {self.objective!r} does not parse")
+        try:
+            ident = self.identity()
+        except FileNotFoundError:
+            return problems + [f"no scope page for {self.scope}"]
+        if self.objective not in (ident.get("objectives") or {}):
+            problems.append(f"{self.scope} declares no objective {self.objective}")
+        if self.path not in (ident.get("paths") or {}):
+            problems.append(f"{self.scope} declares no path {self.path}")
+        return problems
+
+    def yaml(self) -> dict:
+        f = self.folder / "session.yaml"
+        return yaml.safe_load(f.read_text(encoding="utf-8")) if f.exists() else {}
+
+
+def scope_lines(scope: str) -> list[int]:
+    """The scope's excitation lines (`lines` in its identity block), empty if not declared."""
+    try:
+        return list(Session.identity_of(scope).get("lines") or [])
+    except FileNotFoundError:
+        return []
+
+
+def channel_tag(scope: str, excitation_nm: float | None, name: str = "") -> str:
+    """Excitation wavelength in nm, snapped to the scope's light lines when they are known.
+
+    Without an excitation wavelength in the metadata, the first three-digit number of the channel
+    name is taken (SlideBook names its channels after the laser line: c488s).
+    """
+    lines = scope_lines(scope)
+    if excitation_nm is None:
+        m = re.search(r"(?<!\d)(\d{3})(?!\d)", name or "")
+        return m.group(1) if m else (name or "")
+    if lines:
+        return str(min(lines, key=lambda l: abs(l - excitation_nm)))
+    return str(int(round(excitation_nm)))
+
+
+def draft_yaml(session: Session, meta: dict, acquisition_file: str, series: int) -> str:
+    """A session.yaml with what the raw metadata gives; the rest is left for a person to add."""
+    channels = {}
+    for ch in meta["channels"]:
+        tag = channel_tag(session.scope, ch["excitation_nm"], ch["name"])
+        entry = {"name": ch["name"]}
+        if ch.get("emission_nm"):
+            entry["emission_nm"] = int(round(ch["emission_nm"]))
+        if ch.get("fluor"):
+            entry["fluor"] = ch["fluor"]
+        channels[tag] = entry
+    reference = min(channels, key=lambda t: abs(int(t) - 488))
+    doc = {
+        "reference_channel": reference,
+        "acquisition": {"file": acquisition_file, "series": series},
+        "channels": channels,
+    }
+    head = ("# Drafted by psfdistill from the raw metadata. Check it, and add what it cannot know:\n"
+            "# operator, beads, mounting, temperature_c, collar (if the objective has one; `unknown` if not noted), notes.\n")
+    return head + yaml.safe_dump(doc, sort_keys=False, allow_unicode=True)
+
+
+def sessions() -> list[Session]:
+    if not config.PSF_ROOT.exists():
+        return []
+    out = []
+    for f in sorted(config.PSF_ROOT.iterdir()):
+        if f.is_dir() and not f.name.startswith("_"):
+            try:
+                Session(f).parts
+            except ValueError:
+                continue
+            out.append(Session(f))
+    return out

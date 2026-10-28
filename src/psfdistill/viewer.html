@@ -1,0 +1,289 @@
+<!doctype html>
+<!-- Template for `psfdistill`: the DATA placeholder is replaced with every analysed session, so
+     the page needs nothing else (SharePoint opens library HTML sealed: no network, no relative
+     links). #<scope>|<objective>|<path> in the URL selects a PSF. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PSF</title>
+<style>
+/* The facility site's look, as in the laser-power viewer: white page, Fluent neutrals, the site's
+ * green as the accent. Dark is opt-in (data-theme), so the page matches the site it opens from. */
+:root {
+  color-scheme: light;
+  --bg: #ffffff; --surface: #ffffff; --surface-2: #faf9f8; --text: #323130; --muted: #605e5c;
+  --faint: #8a8886; --border: #e1dfdd; --grid: #edebe9; --accent: #007e64; --accent-soft: #e5f2ef;
+  --shadow: 0 1.6px 3.6px rgba(0, 0, 0, .1), 0 .3px .9px rgba(0, 0, 0, .07);
+  --font: "Segoe UI", "Segoe UI Web (West European)", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1b1a19; --surface: #252423; --surface-2: #2d2c2b; --text: #f3f2f1; --muted: #b3b0ad;
+  --faint: #8a8886; --border: #3b3a39; --grid: #323130; --accent: #4cc2a3; --accent-soft: #143a31; --shadow: none;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 var(--font); }
+main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 48px; }
+h1 { font-size: 26px; margin: 0 0 4px; font-weight: 600; }
+h2 { font-size: 17px; margin: 28px 0 10px; font-weight: 600; }
+.sub { color: var(--muted); margin: 0 0 16px; max-width: 76ch; }
+.controls { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: center; margin-bottom: 14px; }
+select, button {
+  font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border);
+  border-radius: 4px; padding: 5px 10px; max-width: 100%;
+}
+select:focus, button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button { cursor: pointer; }
+.seg { display: inline-flex; }
+.seg button { border-radius: 0; margin-left: -1px; }
+.seg button:first-child { border-radius: 4px 0 0 4px; margin-left: 0; }
+.seg button:last-child { border-radius: 0 4px 4px 0; }
+.seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); position: relative; }
+.chip { display: inline-flex; align-items: center; gap: 6px; }
+.key { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 4px; box-shadow: var(--shadow); padding: 10px 12px; }
+.views { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; align-items: start; }
+.view h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+canvas { display: block; image-rendering: pixelated; background: #000; max-width: 100%; }
+.slider { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.slider input { flex: 1; accent-color: var(--accent); }
+.profiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+svg { display: block; width: 100%; overflow: visible; }
+svg text { fill: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums; }
+.gridline { stroke: var(--grid); stroke-width: 1; }
+.baseline { stroke: var(--border); stroke-width: 1; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); font-size: 13px; margin: 0 0 8px; }
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 4px; box-shadow: var(--shadow); }
+table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+th, td { padding: 6px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--grid); }
+th { color: var(--muted); font-weight: 600; background: var(--surface-2); }
+th.grp { text-align: center; border-left: 1px solid var(--border); }
+td.grp, th.gl { border-left: 1px solid var(--border); }
+.l { text-align: left; }
+.foot { color: var(--faint); font-size: 12px; margin-top: 24px; }
+.empty { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Point-spread function</h1>
+  <p class="sub">The image of a sub-resolution bead, averaged over the single beads of one
+    acquisition (clusters and crowded beads left out). Sections go through the centre of the box
+    the beads were aligned to, so a channel that focuses elsewhere shows off-centre: that offset is
+    the chromatic shift. Sizes are fitted Gaussian full widths at half maximum; the bead's own size
+    is not removed.</p>
+
+  <div class="controls">
+    <label>PSF <select id="key"></select></label>
+    <label id="session-wrap">Session <select id="session"></select></label>
+  </div>
+  <div class="controls">
+    <span class="seg" id="channels" role="group" aria-label="Channel"></span>
+    <span class="seg" role="group" aria-label="Intensity scale">
+      <button id="lin" aria-pressed="true">Linear</button><button id="log" aria-pressed="false">Log</button>
+    </span>
+  </div>
+
+  <div class="views">
+    <div class="card view"><h3 id="xy-title">XY</h3><canvas id="xy"></canvas>
+      <div class="slider"><span>z</span><input type="range" id="z" min="0" max="0" value="0"><span id="z-val"></span></div></div>
+    <div class="card view"><h3>XZ, through the centre</h3><canvas id="xz"></canvas></div>
+    <div class="card view"><h3>YZ, through the centre</h3><canvas id="yz"></canvas></div>
+    <div class="card view"><h3>XZ, all channels</h3><canvas id="ov"></canvas><div class="legend" id="ov-legend" style="margin-top:6px"></div></div>
+  </div>
+
+  <h2>Profiles through the peak, with their Gaussian fits</h2>
+  <div class="legend" id="prof-legend"></div>
+  <div class="profiles">
+    <div class="card"><svg id="px" viewBox="0 0 300 170"></svg></div>
+    <div class="card"><svg id="py" viewBox="0 0 300 170"></svg></div>
+    <div class="card"><svg id="pz" viewBox="0 0 300 170"></svg></div>
+  </div>
+
+  <h2>Measured and theoretical size</h2>
+  <div class="table-wrap"><table id="tbl"></table></div>
+  <p class="sub" style="margin-top:8px;font-size:13px">Theory: the diffraction limit for a point source at the
+    emission wavelength, 0.51 λ/NA laterally and 0.88 λ/(n − √(n² − NA²)) axially (widefield, and a
+    spinning disk, whose pinholes are about one Airy unit). The measured size also holds the bead's
+    own size and the pixel size, so it is normally larger. Shift: position of each channel's peak
+    relative to the reference channel; positive z is towards the last slice of the stack.</p>
+  <p class="foot" id="foot"></p>
+</main>
+<script>
+const DATA = /*DATA*/null;
+
+const COLOURS = [[420, '#6250d6'], [500, '#1baf7a'], [590, '#eda100'], [700, '#e34948']];
+const colourOf = (tag) => (COLOURS.find(([lim]) => +tag < lim) || COLOURS[COLOURS.length - 1])[1];
+const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const fmt = (v, d = 0) => (v === null || v === undefined || Number.isNaN(v) ? '–' : Number(v).toFixed(d));
+
+// magma, from a few stops
+const MAGMA = [[0, 0, 0, 4], [.13, 28, 16, 68], [.25, 79, 18, 123], [.38, 129, 37, 129], [.5, 181, 54, 122],
+  [.63, 229, 80, 100], [.75, 251, 135, 97], [.88, 254, 194, 135], [1, 252, 253, 191]];
+const LUT = Array.from({ length: 256 }, (_, i) => {
+  const t = i / 255; let k = 0;
+  while (k < MAGMA.length - 2 && MAGMA[k + 1][0] < t) k++;
+  const [t0, ...a] = MAGMA[k], [t1, ...b] = MAGMA[k + 1], f = (t - t0) / (t1 - t0);
+  return a.map((v, j) => Math.round(v + f * (b[j] - v)));
+});
+
+function decode(b64) {           // little-endian uint16, scaled 0..65535 to 0..1
+  const bin = atob(b64), n = bin.length / 2, out = new Float32Array(n);
+  for (let i = 0; i < n; i++) out[i] = (bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8)) / 65535;
+  return out;
+}
+
+const state = { key: null, session: null, channel: null, log: false, z: null };
+let cache = new Map();
+const arrays = (ch) => {
+  if (!cache.has(ch)) cache.set(ch, { xy: decode(ch.xy), xz: decode(ch.xz), yz: decode(ch.yz) });
+  return cache.get(ch);
+};
+const scaleOf = (v) => state.log ? Math.max(0, 1 + Math.log10(Math.max(v, 1e-4)) / 4) : v;
+
+function draw(canvas, data, w, h, sx, sy, overlay) {
+  // sx, sy: on-screen size of one pixel, so that pixels are square in physical units
+  canvas.width = w; canvas.height = h;
+  canvas.style.width = Math.round(w * sx) + 'px'; canvas.style.height = Math.round(h * sy) + 'px';
+  const ctx = canvas.getContext('2d'), img = ctx.createImageData(w, h);
+  for (let i = 0; i < w * h; i++) {
+    let rgb;
+    if (overlay) {
+      rgb = [0, 0, 0];
+      // lighten: each pixel takes the brightest channel, so where they part the colours show
+      for (const [arr, col] of overlay) { const v = scaleOf(arr[i]); for (let k = 0; k < 3; k++) rgb[k] = Math.max(rgb[k], v * col[k]); }
+    } else rgb = LUT[Math.round(255 * Math.min(1, scaleOf(data[i])))];
+    img.data.set([rgb[0], rgb[1], rgb[2], 255], 4 * i);
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+function sessionsOf(key) { return DATA.sessions.filter((s) => s.key === key).sort((a, b) => b.date.localeCompare(a.date)); }
+
+function render() {
+  const s = DATA.sessions.find((x) => x.name === state.session);
+  if (!s) return;
+  const ch = s.channels.find((c) => c.tag === state.channel) || s.channels.find((c) => c.tag === s.reference) || s.channels[0];
+  state.channel = ch.tag;
+  document.querySelectorAll('#channels button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.tag === ch.tag));
+  const [nx, ny, nz] = s.crop;           // crop size in voxels, x y z
+  const [vx, vy, vz] = s.voxel_nm;
+  const px = Math.min(240 / (nx * vx), 360 / (nz * vz));   // screen px per nm: at most 240 wide, 360 tall
+  const a = arrays(ch);
+  if (state.z === null || state.z >= nz) state.z = Math.floor(nz / 2);
+  const zs = document.getElementById('z');
+  zs.max = nz - 1; zs.value = state.z;
+  const dz = (state.z - Math.floor(nz / 2)) * vz;
+  document.getElementById('z-val').textContent = (dz >= 0 ? '+' : '') + (dz / 1000).toFixed(2) + ' µm';
+  draw(document.getElementById('xy'), a.xy.subarray(state.z * nx * ny, (state.z + 1) * nx * ny), nx, ny, px * vx, px * vy);
+  // z up: row 0 of the stored planes is the top of the box
+  draw(document.getElementById('xz'), a.xz, nx, nz, px * vx, px * vz);
+  draw(document.getElementById('yz'), a.yz, ny, nz, px * vy, px * vz);
+  const ov = s.channels.map((c) => [arrays(c).xz, rgbOf(colourOf(c.tag))]);
+  draw(document.getElementById('ov'), null, nx, nz, px * vx, px * vz, ov);
+  document.getElementById('ov-legend').innerHTML = s.channels.map((c) =>
+    `<span class="chip"><span class="key" style="background:${colourOf(c.tag)}"></span>${esc(c.tag)} nm</span>`).join('');
+  document.getElementById('xy-title').textContent = `XY, ${ch.tag} nm`;
+  profiles(s);
+  table(s);
+  document.getElementById('foot').innerHTML =
+    `${esc(s.name)} · ${s.beads} beads · ${esc(s.method)} · ${esc(s.version)}`;
+}
+
+function profiles(s) {
+  document.getElementById('prof-legend').innerHTML = s.channels.map((c) =>
+    `<span class="chip"><span class="key" style="background:${colourOf(c.tag)}"></span>${esc(c.tag)} nm</span>`).join('') +
+    '<span>dots: measured · line: fit</span>';
+  ['x', 'y', 'z'].forEach((axis, k) => {
+    const svg = document.getElementById('p' + axis), W = 300, H = 170, L = 34, B = 22, T = 16;
+    const half = axis === 'z' ? s.profile_half_nm[1] : s.profile_half_nm[0];
+    const X = (nm) => L + (nm + half) / (2 * half) * (W - L - 6), Y = (v) => T + (1 - v) * (H - T - B);
+    let g = `<text x="${L}" y="11">${axis}, µm from the box centre</text>`;
+    for (let v = 0; v <= 1.001; v += 0.25) g += `<line class="gridline" x1="${L}" x2="${W - 6}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${L - 4}" y="${Y(v) + 4}" text-anchor="end">${v.toFixed(2)}</text>`;
+    const step = half > 3000 ? 2000 : half > 1500 ? 1000 : 500;
+    for (let t = -Math.floor(half / step) * step; t <= half; t += step) g += `<text x="${X(t)}" y="${H - 6}" text-anchor="middle">${t / 1000}</text>`;
+    g += `<line class="baseline" x1="${X(0)}" x2="${X(0)}" y1="${T}" y2="${H - B}"/>`;
+    for (const c of s.channels) {
+      const p = c.profiles[axis], col = colourOf(c.tag), v = s.voxel_nm[k];
+      const [A, mu, sig, off] = p.fit;            // in voxels of the full box
+      const norm = A + off;
+      let pts = '';
+      p.values.forEach((val, i) => {
+        const nm = (i - p.centre) * v;
+        if (Math.abs(nm) <= half) pts += `<circle cx="${X(nm)}" cy="${Y(val / norm)}" r="1.6" fill="${col}" fill-opacity=".55"/>`;
+      });
+      let d = '';
+      for (let i = 0; i <= 200; i++) {
+        const nm = -half + i * 2 * half / 200, xv = nm / v + p.centre;
+        if (xv < p.fit_range[0] || xv > p.fit_range[1]) continue;
+        const y = (A * Math.exp(-0.5 * ((xv - mu) / sig) ** 2) + off) / norm;
+        d += (d ? 'L' : 'M') + X(nm).toFixed(1) + ' ' + Y(y).toFixed(1);
+      }
+      g += pts + `<path d="${d}" fill="none" stroke="${col}" stroke-width="1.6"/>`;
+    }
+    svg.innerHTML = g;
+  });
+}
+
+function table(s) {
+  const head = `<thead><tr><th class="l" rowspan="2">Channel</th><th class="grp" colspan="3">FWHM, nm</th>
+    <th class="grp" colspan="3">Theory, nm</th><th class="grp" colspan="3">Shift from ${esc(s.reference)} nm, nm</th>
+    <th class="grp" colspan="3">Fit R²</th></tr><tr>${'<th class="gl">x</th><th>y</th><th>z</th>'.repeat(4)}</tr></thead>`;
+  const rows = s.channels.map((c) => `<tr><td class="l"><span class="chip"><span class="key" style="background:${colourOf(c.tag)}"></span>${esc(c.tag)} nm</span></td>
+    ${[c.fwhm_nm, c.theory_fwhm_nm || [null, null, null], c.shift_nm].map((v) =>
+      v.map((x, i) => `<td${i ? '' : ' class="grp"'}>${fmt(x)}</td>`).join('')).join('')}
+    ${c.r2.map((x, i) => `<td${i ? '' : ' class="grp"'}>${fmt(x, 3)}</td>`).join('')}</tr>`).join('');
+  document.getElementById('tbl').innerHTML = head + `<tbody>${rows}</tbody>`;
+}
+
+function selectKey(key, session) {
+  state.key = key;
+  const list = sessionsOf(key);
+  const sel = document.getElementById('session');
+  sel.innerHTML = list.map((s) => `<option value="${esc(s.name)}">${esc(s.date)}${s === list[0] ? ' (latest)' : ''}</option>`).join('');
+  document.getElementById('session-wrap').style.display = list.length > 1 ? '' : 'none';
+  state.session = session && list.some((s) => s.name === session) ? session : list[0].name;
+  sel.value = state.session;
+  document.getElementById('key').value = key;
+  selectSession(state.session);
+}
+
+function selectSession(name) {
+  state.session = name; state.z = null; cache = new Map();
+  const s = DATA.sessions.find((x) => x.name === name);
+  document.getElementById('channels').innerHTML = s.channels.map((c) =>
+    `<button data-tag="${esc(c.tag)}" aria-pressed="false"><span class="chip"><span class="key" style="background:${colourOf(c.tag)}"></span>${esc(c.tag)} nm</span></button>`).join('');
+  document.querySelectorAll('#channels button').forEach((b) => b.onclick = () => { state.channel = b.dataset.tag; render(); });
+  if (decodeURIComponent(location.hash.slice(1)) !== state.key) history.replaceState(null, '', '#' + state.key);
+  render();
+}
+
+function init() {
+  if (!DATA || !DATA.sessions.length) { document.querySelector('main').insertAdjacentHTML('beforeend', '<p class="empty">No PSF analysed yet.</p>'); return; }
+  const keys = [...new Set(DATA.sessions.map((s) => s.key))].sort();
+  document.getElementById('key').innerHTML = keys.map((k) => {
+    const [scope, obj, path] = k.split('|');
+    return `<option value="${esc(k)}">${esc(scope)} · ${esc(obj)} · ${esc(path)}</option>`;
+  }).join('');
+  document.getElementById('key').onchange = (e) => selectKey(e.target.value);
+  document.getElementById('session').onchange = (e) => selectSession(e.target.value);
+  document.getElementById('z').oninput = (e) => { state.z = +e.target.value; render(); };
+  for (const [id, log] of [['lin', false], ['log', true]]) document.getElementById(id).onclick = () => {
+    state.log = log;
+    document.getElementById('lin').setAttribute('aria-pressed', !log);
+    document.getElementById('log').setAttribute('aria-pressed', log);
+    render();
+  };
+  const wanted = decodeURIComponent(location.hash.slice(1));
+  selectKey(keys.includes(wanted) ? wanted : keys[0]);
+  window.addEventListener('hashchange', () => {
+    const k = decodeURIComponent(location.hash.slice(1));
+    if (keys.includes(k) && k !== state.key) selectKey(k);
+  });
+}
+init();
+</script>
+</body>
+</html>
