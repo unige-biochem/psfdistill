@@ -1,14 +1,16 @@
 """A PSF session: one objective, on one light path, on one scope, on one day.
 
 The folder name carries the key, `<date>_<lab>_<kind>_<name>_<objective>_<path>`; the scope's
-identity block (front matter of its page in the site repository) says which objectives and paths
+identity block (read from the site's registry.json in the library) says which objectives and paths
 exist; `session.yaml`, written by hand, says what the metadata cannot.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 import yaml
@@ -17,6 +19,16 @@ from . import config
 from .fit import IMMERSION_INDEX
 
 OBJECTIVE_TAG = re.compile(r"^(\d+)x-(\d{3})-(air|oil|water|glycerol|silicone|multi)(-b)?$")
+
+
+class UnknownScope(LookupError):
+    """No identity block for this slug in the registry."""
+
+
+@cache
+def registry() -> dict:
+    """slug -> identity block, as the site's last publish wrote them."""
+    return json.loads(config.REGISTRY.read_text(encoding="utf-8"))["items"]
 
 
 @dataclass
@@ -73,8 +85,10 @@ class Session:
 
     @staticmethod
     def identity_of(scope: str) -> dict:
-        text = (config.EQUIPMENT / f"{scope}.md").read_text(encoding="utf-8")
-        return yaml.safe_load(text.split("---")[1]) or {}
+        try:
+            return registry()[scope]
+        except KeyError:
+            raise UnknownScope(scope) from None
 
     def identity(self) -> dict:
         return self.identity_of(self.scope)
@@ -86,8 +100,8 @@ class Session:
             problems.append(f"objective tag {self.objective!r} does not parse")
         try:
             ident = self.identity()
-        except FileNotFoundError:
-            return problems + [f"no scope page for {self.scope}"]
+        except UnknownScope:
+            return problems + [f"no scope {self.scope} in the site's registry.json — publish the site?"]
         if self.objective not in (ident.get("objectives") or {}):
             problems.append(f"{self.scope} declares no objective {self.objective}")
         if self.path not in (ident.get("paths") or {}):
@@ -105,7 +119,7 @@ def scope_lines(scope: str) -> list[int]:
     """The scope's excitation lines (`lines` in its identity block), empty if not declared."""
     try:
         return list(Session.identity_of(scope).get("lines") or [])
-    except FileNotFoundError:
+    except UnknownScope:
         return []
 
 

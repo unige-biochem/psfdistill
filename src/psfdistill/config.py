@@ -10,9 +10,9 @@ PSF_ROOT = LIBRARY / "data" / "psf"
 # The same library on the web (SP_IMAGE_URL_BASE in the site repo's .env): the viewer's links must be absolute
 LIBRARY_URL = "https://unigech.sharepoint.com/teams/ipa/Documents%20partages"
 
-# The site repository: its scope pages carry the identity blocks (objectives, paths).
-SITE_REPO = Path(r"F:\user-projects\code\common\sharepoint-biochem-ipa")
-EQUIPMENT = SITE_REPO / "content" / "equipment"
+# Every scope's identity block (objectives, paths, lines), written by the site's publish into the
+# library: repositories meet only there (docs/library.md in sharepoint-biochem-ipa).
+REGISTRY = LIBRARY / "site" / "registry.json"
 
 # New bead acquisitions are dropped here, one folder per session, named as in the library.
 # Emptied once imported: the library's raw/ is the record.

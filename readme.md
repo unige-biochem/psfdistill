@@ -35,7 +35,8 @@ columns) is `docs/measurements.md` in
 1. Drop the acquisition in `I:\common\sharepoint-biochem-psf-distill\`, in a folder named
    `<date>_<scope slug>_<objective tag>_<path>`, e.g.
    `2026-07-22_dudin_scope_wf-zeiss_40x-110-water_widefield`. The scope must declare the
-   objective and the path in its identity block.
+   objective and the path in its identity block. `psfdistill` reads those from the library's
+   `site/registry.json`, which the site's `publish` writes, so publish the site after adding one.
 2. Run
 
    ```
