@@ -309,25 +309,42 @@ def table() -> None:
     write_viewer(viewer.build())
 
 
+def newest_input(root: Path) -> str:
+    """The newest file under data/psf, UTC to the second, for the manifest's `inputs_seen`: the
+    site's publish warns when a newer file appears there (docs/library.md in the site repo)."""
+    from datetime import datetime, timezone
+    skip = {"Thumbs.db", "desktop.ini"}
+    times = [p.stat().st_mtime for p in root.rglob("*")
+             if p.is_file() and p.name not in skip and not p.name.startswith(".")]
+    if not times:
+        return ""
+    return datetime.fromtimestamp(int(max(times)), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def write_viewer(html: str) -> None:
-    """psf.html as a build: the file, then its build.yaml, each only when the file changed, so the
-    manifest's commit and date are those of the last real change."""
+    """psf.html as a build: the file, then its build.yaml. The manifest's commit and date are
+    those of the last real change to the file; its `inputs_seen` is refreshed on every run, so
+    the site knows this run has seen everything now under data/psf."""
     path, manifest = config.VIEWER_BUILD / "psf.html", config.VIEWER_BUILD / "build.yaml"
-    if not write_if_changed(path, html.encode("utf-8")) and manifest.exists():
-        return
+    changed = write_if_changed(path, html.encode("utf-8"))
+    old = yaml.safe_load(manifest.read_text(encoding="utf-8")) if manifest.exists() else None
+    seen = {"inputs": ["data/psf"], "inputs_seen": newest_input(config.PSF_ROOT)}
+    if changed or not isinstance(old, dict):
 
-    def git(*args: str) -> str:
-        return subprocess.run(["git", "-C", str(config.REPO), *args],
-                              capture_output=True, text=True, check=True).stdout.strip()
+        def git(*args: str) -> str:
+            return subprocess.run(["git", "-C", str(config.REPO), *args],
+                                  capture_output=True, text=True, check=True).stdout.strip()
 
-    meta = {
-        "id": "psf", "kind": "viewer", "title": "PSF explorer",
-        "summary": "the latest PSF of every objective and light path, per scope",
-        "file": "psf.html",
-        "source": git("config", "--get", "remote.origin.url").removesuffix(".git"),
-        "commit": git("rev-parse", "--short", "HEAD"),
-        "built": date.today().isoformat(),
-    }
+        meta = {
+            "id": "psf", "kind": "viewer", "title": "PSF explorer",
+            "summary": "the latest PSF of every objective and light path, per scope",
+            "file": "psf.html", **seen,
+            "source": git("config", "--get", "remote.origin.url").removesuffix(".git"),
+            "commit": git("rev-parse", "--short", "HEAD"),
+            "built": date.today().isoformat(),
+        }
+    else:
+        meta = {**old, **seen}
     write_if_changed(manifest, yaml.safe_dump(meta, sort_keys=False, allow_unicode=True).encode("utf-8"))
 
 
