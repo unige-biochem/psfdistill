@@ -25,9 +25,10 @@ This is what your PI asked for (or, if they were happy with the default, what I 
 ## What it does
 
 Turns a bead acquisition into the PSF record of the facility site: distilled PSFs per channel,
-their Gaussian fits and chromatic shifts, a cross-section picture, `psf.csv` and the `psf.html`
-viewer, all in the library's `data/psf/`. The contract with the site (folder names, files,
-columns) is `docs/measurements.md` in
+their Gaussian fits and chromatic shifts, a cross-section picture and `psf.csv`, all in the
+library's `data/psf/`, and the `psf.html` viewer, a build in `builds/viewers/psf/` with its
+`build.yaml`. The contract with the site (folder names, files, columns) is `docs/measurements.md`
+and `docs/library.md` in
 [sharepoint-biochem-ipa](https://gitlab.unige.ch/unige-biochem/common/sharepoint-biochem-ipa).
 
 ## New dataset

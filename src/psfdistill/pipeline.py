@@ -19,10 +19,12 @@ import shutil
 import subprocess
 import sys
 import time
+from datetime import date
 from pathlib import Path
 
 import numpy as np
 import tifffile
+import yaml
 
 from . import __version__, beads as B, config, figures
 from .fit import expected_fwhm_nm, fit_psf, theory_fwhm_nm
@@ -304,7 +306,29 @@ def table() -> None:
     write_if_changed(config.PSF_ROOT / "psf.csv", buf.getvalue().encode("utf-8"))
     log(f"psf.csv: {len(rows)} rows")
     from . import viewer
-    write_if_changed(config.PSF_ROOT / "psf.html", viewer.build().encode("utf-8"))
+    write_viewer(viewer.build())
+
+
+def write_viewer(html: str) -> None:
+    """psf.html as a build: the file, then its build.yaml, each only when the file changed, so the
+    manifest's commit and date are those of the last real change."""
+    path, manifest = config.VIEWER_BUILD / "psf.html", config.VIEWER_BUILD / "build.yaml"
+    if not write_if_changed(path, html.encode("utf-8")) and manifest.exists():
+        return
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", str(config.REPO), *args],
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    meta = {
+        "id": "psf", "kind": "viewer", "title": "PSF explorer",
+        "summary": "the latest PSF of every objective and light path, per scope",
+        "file": "psf.html",
+        "source": git("config", "--get", "remote.origin.url").removesuffix(".git"),
+        "commit": git("rev-parse", "--short", "HEAD"),
+        "built": date.today().isoformat(),
+    }
+    write_if_changed(manifest, yaml.safe_dump(meta, sort_keys=False, allow_unicode=True).encode("utf-8"))
 
 
 # --- inbox -----------------------------------------------------------------------------------

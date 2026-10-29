@@ -7,6 +7,9 @@ REPO = Path(__file__).resolve().parents[2]
 # The SharePoint library, synced by OneDrive: every write is an upload, so write only on change.
 LIBRARY = Path(r"E:\Université de Genève\biochem-ipa - Documents")
 PSF_ROOT = LIBRARY / "data" / "psf"
+# The viewer is a build, beside its build.yaml; pages link it as build:viewers/psf (docs/library.md
+# in sharepoint-biochem-ipa).
+VIEWER_BUILD = LIBRARY / "builds" / "viewers" / "psf"
 # The same library on the web (SP_IMAGE_URL_BASE in the site repo's .env): the viewer's links must be absolute
 LIBRARY_URL = "https://unigech.sharepoint.com/teams/ipa/Documents%20partages"
 
