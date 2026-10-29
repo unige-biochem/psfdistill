@@ -313,7 +313,7 @@ def import_inbox() -> list[Session]:
     """Copy each inbox folder named like a session into its raw/, adding files, never overwriting."""
     new = []
     for f in sorted(config.INBOX.iterdir()):
-        if not f.is_dir() or f.name in config.INBOX_IGNORED:
+        if not f.is_dir():
             continue
         s = Session(config.PSF_ROOT / f.name)
         try:

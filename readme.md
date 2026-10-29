@@ -44,7 +44,8 @@ columns) is `docs/measurements.md` in
 
    It copies new inbox files into the session's `raw/` (adds, never overwrites), processes every
    session that has no result yet or whose raw data or `session.yaml` changed, and rebuilds
-   `psf.csv` and `psf.html`.
+   `psf.csv` and `psf.html`. Once it reports the folder's files copied, delete that folder from
+   `I:` — the library's `raw/` is the only record of raw data, and `I:` is short of space.
 3. If the folder holds several acquisitions, or a file several series, the run stops and asks for
    `acquisition: {file, series}` in `session.yaml`. Otherwise `session.yaml` is drafted from the
    metadata; complete it (operator, beads, collar...) and run again.

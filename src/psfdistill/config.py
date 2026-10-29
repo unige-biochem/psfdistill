@@ -15,8 +15,8 @@ SITE_REPO = Path(r"F:\user-projects\code\common\sharepoint-biochem-ipa")
 EQUIPMENT = SITE_REPO / "content" / "equipment"
 
 # New bead acquisitions are dropped here, one folder per session, named as in the library.
+# Emptied once imported: the library's raw/ is the record.
 INBOX = Path(r"I:\common\sharepoint-biochem-psf-distill")
-INBOX_IGNORED = {"previous-distilled"}
 
 # Intermediate files (the exported stack, bead tables, Fiji outputs). Disposable.
 WORK = REPO / "work"
