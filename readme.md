@@ -50,7 +50,9 @@ and `docs/library.md` in
    `I:` — the library's `raw/` is the only record of raw data, and `I:` is short of space.
 3. If the folder holds several acquisitions, or a file several series, the run stops and asks for
    `acquisition: {file, series}` in `session.yaml`. Otherwise `session.yaml` is drafted from the
-   metadata; complete it (operator, beads, collar...) and run again.
+   metadata; complete it (operator, beads, collar...) and run again. Channels that needed two
+   acquisitions (two dichroics) go under `acquisitions:`, each later one repeating the reference
+   channel; the format is in `docs/measurements.md` of the site repo.
 4. Check `beads.png` in the session folder: which beads were averaged and why the others were not.
 
 `uv run psfdistill status` lists the sessions; `uv run psfdistill run <session>` reprocesses one.
@@ -64,7 +66,9 @@ and `docs/library.md` in
 | average | Fiji, `fiji/average_psf.groovy` | `AveragePSFFromSpotsCommand` of bigdataviewer-biop-tools: median of the kept beads, re-centred sub-pixel |
 | fit | Python, `src/psfdistill/fit.py` | 1D Gaussian + offset along x, y, z, window 1.5 x FWHM (as `PSFFitReportCommand`) |
 
-A bead is averaged only if it is: seen in every channel; not saturated; away from the borders and
+A bead is averaged only if it is: in the central field (within a quarter of the image width of
+its centre, the same fraction on every objective) and among the 200 nearest the centre; seen in
+every channel the session measures; not saturated; away from the borders and
 the ends of the stack; at the brightness of a single bead (0.6-1.45 x the mode of the population,
 a doublet is x2); without another bead within 3 µm; of the usual width and roundness; at the
 population's channel-to-channel offset; and like the median bead. Planes whose median jumps

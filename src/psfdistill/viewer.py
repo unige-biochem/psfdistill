@@ -18,7 +18,7 @@ import tifffile
 
 from . import config
 from .fit import fit_psf
-from .session import sessions
+from .session import sessions, tag_key
 
 TEMPLATE = Path(__file__).with_name("viewer.html")
 
@@ -38,7 +38,7 @@ def folder_url(folder: Path) -> str:
 
 
 def _session(s) -> dict | None:
-    jsons = sorted(s.folder.glob("psf_*.json"), key=lambda f: int(f.stem.split("_")[1]))
+    jsons = sorted(s.folder.glob("psf_*.json"), key=lambda f: tag_key(f.stem.split("_")[1]))
     if not jsons:
         return None
     docs = {f.stem.split("_")[1]: json.loads(f.read_text(encoding="utf-8")) for f in jsons}

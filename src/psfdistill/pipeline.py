@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
@@ -28,7 +29,7 @@ import yaml
 
 from . import __version__, beads as B, config, figures
 from .fit import expected_fwhm_nm, fit_psf, theory_fwhm_nm
-from .session import Session, draft_yaml, sessions
+from .session import Session, draft_yaml, sessions, tag_key, tag_nm
 
 RAW_SKIP = {".xml", ".yaml", ".yml", ".md", ".txt", ".json", ".csv", ".png", ".url", ".lnk"}
 
@@ -86,62 +87,95 @@ def run_fiji(script: str, params: dict, timeout: int = 3600) -> str:
 
 # --- 1. export --------------------------------------------------------------------------------
 
-def acquisition(s: Session) -> tuple[Path, int]:
-    acq = s.yaml().get("acquisition") or {}
+@dataclass
+class Acquisition:
+    """One raw file and series of a session. A session may hold several, when its channels could not
+    all be taken in one (two dichroics, say): each then repeats the reference channel under its raw
+    name `reference`, and its channels' shifts are measured against that copy."""
+    index: int
+    file: Path
+    series: int
+    reference: str | None = None        # raw channel name; the first acquisition uses reference_channel
+
+    def work(self, s: Session) -> Path:
+        return s.work if self.index == 0 else s.work / f"acquisition-{self.index + 1}"
+
+    def suffix(self) -> str:
+        """For the per-acquisition files of the session folder: beads.png, beads_2.png..."""
+        return "" if self.index == 0 else f"_{self.index + 1}"
+
+
+def acquisitions(s: Session) -> list[Acquisition]:
+    y = s.yaml()
+    if y.get("acquisitions"):
+        return [Acquisition(k, s.raw / a["file"], int(a.get("series", 0)), a.get("reference"))
+                for k, a in enumerate(y["acquisitions"])]
+    acq = y.get("acquisition") or {}
     if acq.get("file"):
-        return s.raw / acq["file"], int(acq.get("series", 0))
+        return [Acquisition(0, s.raw / acq["file"], int(acq.get("series", 0)))]
     files = [f for f in s.raw.iterdir() if f.is_file() and f.suffix.lower() not in RAW_SKIP]
     if len(files) != 1:
         raise RuntimeError(f"{s.name}: {len(files)} candidate acquisitions in raw/ "
                            f"({', '.join(f.name for f in files)}); name one in session.yaml, "
-                           f"acquisition: {{file: ..., series: ...}}")
-    return files[0], 0
+                           f"acquisition: {{file: ..., series: ...}}, or several under acquisitions:")
+    return [Acquisition(0, files[0], 0)]
 
 
-def export(s: Session, force: bool = False) -> dict:
-    file, series = acquisition(s)
-    s.work.mkdir(parents=True, exist_ok=True)
-    tif, meta_file = s.work / "stack.tif", s.work / "stack.json"
-    if force or not tif.exists() or not meta_file.exists() or json.loads(meta_file.read_text())["file"] != str(file) \
-            or json.loads(meta_file.read_text())["series"] != series or s.raw_mtime() > tif.stat().st_mtime:
-        out = run_fiji("export_stack.groovy", {"input": file.as_posix(), "series": series, "output": tif.as_posix()})
+def export(s: Session, a: Acquisition, force: bool = False) -> dict:
+    work = a.work(s)
+    work.mkdir(parents=True, exist_ok=True)
+    tif, meta_file = work / "stack.tif", work / "stack.json"
+    if force or not tif.exists() or not meta_file.exists() or json.loads(meta_file.read_text())["file"] != str(a.file) \
+            or json.loads(meta_file.read_text())["series"] != a.series or a.file.stat().st_mtime > tif.stat().st_mtime:
+        out = run_fiji("export_stack.groovy", {"input": a.file.as_posix(), "series": a.series, "output": tif.as_posix()})
         line = next(l for l in out.splitlines() if "metadata = " in l)
         meta_file.write_text(line.split("metadata = ", 1)[1], encoding="utf-8")
     meta = json.loads(meta_file.read_text(encoding="utf-8"))
     yaml_file = s.folder / "session.yaml"
     if not yaml_file.exists():
-        write_if_changed(yaml_file, draft_yaml(s, meta, file.name, series).encode("utf-8"))
+        write_if_changed(yaml_file, draft_yaml(s, meta, a.file.name, a.series).encode("utf-8"))
     return meta
 
 
-def channel_map(s: Session, meta: dict) -> list[tuple[str, int]]:
-    """(tag, index in the stack) per channel, in tag order, from session.yaml."""
+def channel_map(s: Session, meta: dict, a: Acquisition) -> list[tuple[str, int]]:
+    """(tag, index in the stack) per channel of this acquisition, in tag order, from session.yaml.
+    A channel belongs to the acquisition its entry names (`acquisition: 2`), the first by default."""
     names = [c["name"] for c in meta["channels"]]
     chans = s.yaml().get("channels") or {}
     out = []
     for tag, entry in chans.items():
-        name = (entry or {}).get("name")
+        entry = entry or {}
+        if int(entry.get("acquisition", 1)) - 1 != a.index:
+            continue
+        name = entry.get("name")
         if name is None:
             raise RuntimeError(f"{s.name}: session.yaml channel {tag} has no `name` (the raw channel name)")
         out.append((str(tag), names.index(name)))
-    return sorted(out, key=lambda t: int(t[0]))
+    return sorted(out, key=lambda t: tag_key(t[0]))
 
 
 # --- 2. select --------------------------------------------------------------------------------
 
-def select(s: Session, meta: dict, stack: np.ndarray, ref_index: int, p: B.Params) -> tuple[list[B.Bead], dict]:
+def select(s: Session, a: Acquisition, meta: dict, stack: np.ndarray, ref_index: int,
+           p: B.Params) -> tuple[list[B.Bead], dict]:
     vox = meta["voxel_um"]
     repaired = B.repair_bad_planes(stack)
     if repaired:
         log(f"replaced glitched planes (z, channel): {repaired}")
     peaks = B.detect(stack[:, ref_index], vox, p)
-    log(f"{len(peaks)} detections; fitting them in every channel")
+    # Only the central field is measured, and around it whatever could crowd a bead inside it
+    shape = stack.shape[2:]
+    reach = B.field_radius_um(shape, vox, p) + p.isolation_um + p.xy_margin_um
+    near = np.array([B.off_axis_um(pk, shape, vox) <= reach for pk in peaks], dtype=bool)
+    log(f"{len(peaks)} detections, {int(near.sum())} in or near the central field; fitting them in every channel")
+    peaks = peaks[near]
     beads = B.measure(stack, peaks, vox, ref_index, p)
     population = B.select(stack, beads, vox, ref_index, p)
     population["repaired_planes_zc"] = repaired
+    population["detections_whole_field"] = len(near)
     kept = [b for b in beads if b.single]
     log(f"{len(kept)} single beads kept out of {sum('missing-channel' not in b.reasons for b in beads)}")
-    with open(s.work / "spots.csv", "w", newline="") as f:
+    with open(a.work(s) / "spots.csv", "w", newline="") as f:
         f.write("x_um,y_um,z_um,visible,quality\n")
         for b in beads:
             z, y, x = b.zyx_px
@@ -154,29 +188,33 @@ def _xz_crop(stack, b, ref_index, hxy, hz):
     return stack[max(z - hz, 0):z + hz + 1, ref_index, y, max(x - hxy, 0):x + hxy + 1].astype(float)
 
 
-def selection_figure(s: Session, stack, beads, ref_index, meta) -> bytes:
+def selection_figure(s: Session, stack, beads, ref_index, meta, p: B.Params) -> bytes:
     vox = meta["voxel_um"]
     hxy, hz = int(round(2.0 / vox[0])), int(round(4.0 / vox[2]))
     rng = np.random.default_rng(0)
     kept = [b for b in beads if b.single]
     rejected = [b for b in beads if "missing-channel" not in b.reasons and not b.single
-                and not {"border", "z-edge"} & set(b.reasons)]
+                and not {"border", "z-edge", "off-centre", "surplus"} & set(b.reasons)]
     pick = lambda lst: [lst[i] for i in sorted(rng.choice(len(lst), min(12, len(lst)), replace=False))] if lst else []
     ck = [(_xz_crop(stack, b, ref_index, hxy, hz), f"x{b.relative_brightness:.2f}") for b in pick(kept)]
     cr = [(_xz_crop(stack, b, ref_index, hxy, hz), f"{','.join(b.reasons)[:22]}") for b in pick(rejected)]
     mip = stack[:, ref_index].max(0).astype(float)
-    return figures.selection(mip, beads, ck, cr, f"{s.name}: bead selection (reference channel)", vox[2] / vox[0])
+    ny, nx = mip.shape
+    field = ((ny - 1) / 2, (nx - 1) / 2, B.field_radius_um((ny, nx), vox, p) / vox[0])
+    return figures.selection(mip, beads, ck, cr, f"{s.name}: bead selection (reference channel)", vox[2] / vox[0],
+                             field)
 
 
 # --- 3 + 4. average, fit, write --------------------------------------------------------------
 
 def draw_cross_sections(s: Session) -> None:
     """cross-sections.png from the session's psf_<tag>.tif and .json, in channel order."""
-    tags = sorted((f.stem.split("_")[1] for f in s.folder.glob("psf_*.json")), key=int)
+    tags = sorted((f.stem.split("_")[1] for f in s.folder.glob("psf_*.json")), key=tag_key)
     docs = {t: json.loads((s.folder / f"psf_{t}.json").read_text(encoding="utf-8")) for t in tags}
     psfs = [(t, tifffile.imread(s.folder / f"psf_{t}.tif")) for t in tags]
     first = docs[tags[0]]
-    title = f"{s.scope}  {s.objective}  {s.path}  {s.date}  ({first['beads']} beads)"
+    counts = " / ".join(str(n) for n in dict.fromkeys(docs[t]["beads"] for t in tags))     # one per acquisition
+    title = f"{s.scope}  {s.objective}  {s.path}  {s.date}  ({counts} beads)"
     png = figures.cross_sections(psfs, first["voxel_nm"], [docs[t]["fwhm_nm"] for t in tags], title)
     write_if_changed(s.folder / "cross-sections.png", png)
 
@@ -187,30 +225,55 @@ def run(s: Session, force: bool = False, p: B.Params | None = None) -> None:
     problems = s.check()
     if problems:
         log(f"{s.name}: " + "; ".join(problems))
-    meta = export(s, force)
-    y = s.yaml()
-    chans = channel_map(s, meta)
-    ref_tag = str(y.get("reference_channel") or chans[0][0])
-    ref_index = dict(chans)[ref_tag]
-    log(f"{s.name}: channels {chans}, reference {ref_tag}")
+    ref_tag, ref_fwhm = None, None
+    for a in acquisitions(s):
+        ref_tag, ref_fwhm = run_acquisition(s, a, ref_tag, ref_fwhm, force, p)
+    draw_cross_sections(s)
+    # outputs are only rewritten when they change, so their mtimes cannot tell what is up to date: a stamp in work/ does
+    stamp = s.work / "done"
+    stamp.touch()
+    os.utime(stamp, (started, started))
 
-    stack = tifffile.imread(s.work / "stack.tif")
+
+def run_acquisition(s: Session, a: Acquisition, ref_tag: str | None, ref_fwhm, force: bool,
+                    p: B.Params) -> tuple[str, list]:
+    """Select, average and fit the channels of one acquisition; shifts are against its own copy of the
+    reference channel. Returns the reference tag and, from the first acquisition, its FWHM."""
+    meta = export(s, a, force)
+    y = s.yaml()
+    chans = channel_map(s, meta, a)
+    names = [c["name"] for c in meta["channels"]]
+    if a.index == 0:
+        ref_tag = str(y.get("reference_channel") or chans[0][0])
+        ref_index = dict(chans)[ref_tag]
+    elif a.reference in names:
+        ref_index = names.index(a.reference)
+    else:
+        raise RuntimeError(f"{s.name}: acquisition {a.index + 1} needs `reference`, its raw name for channel "
+                           f"{ref_tag} (one of {names})")
+    log(f"{s.name}, {a.file.name}: channels {chans}, reference {ref_tag} ({names[ref_index]})")
+
+    work = a.work(s)
+    stack = tifffile.imread(work / "stack.tif")
     if stack.ndim == 3:
         stack = stack[:, None]
-    beads, population = select(s, meta, stack, ref_index, p)
-    write_if_changed(s.folder / "beads.png", selection_figure(s, stack, beads, ref_index, meta))
+    # Only the channels measured: one left out (binned, say) must not reject the beads of the others
+    used = sorted({idx for _, idx in chans} | {ref_index})
+    stack = stack[:, used]
+    beads, population = select(s, a, meta, stack, used.index(ref_index), p)
+    write_if_changed(s.folder / f"beads{a.suffix()}.png",
+                     selection_figure(s, stack, beads, used.index(ref_index), meta, p))
     del stack
 
-    file, series = acquisition(s)
-    fiji_out = s.work / "fiji"
+    fiji_out = work / "fiji"
     if fiji_out.exists():
         shutil.rmtree(fiji_out)
     run_fiji("average_psf.groovy", {
-        "input": file.as_posix(), "series": series, "spots_csv": (s.work / "spots.csv").as_posix(),
-        "trackmate_file": (s.work / "beads.xml").as_posix(), "output_dir": fiji_out.as_posix(),
+        "input": a.file.as_posix(), "series": a.series, "spots_csv": (work / "spots.csv").as_posix(),
+        "trackmate_file": (work / "beads.xml").as_posix(), "output_dir": fiji_out.as_posix(),
         "psf_size_x": 128, "psf_size_y": 128, "psf_size_z": 128,
         "voxel_size_x": 0, "voxel_size_y": 0, "voxel_size_z": 0, "n_threads": 8})
-    write_if_changed(s.folder / "beads.xml", (s.work / "beads.xml").read_bytes())
+    write_if_changed(s.folder / f"beads{a.suffix()}.xml", (work / "beads.xml").read_bytes())
 
     raw_voxel_nm = [v * 1000 for v in meta["voxel_um"]]
     n_beads = sum(b.single for b in beads)
@@ -219,18 +282,29 @@ def run(s: Session, force: bool = False, p: B.Params | None = None) -> None:
         if "missing-channel" not in b.reasons:
             for r in b.reasons:
                 rejections[r] = rejections.get(r, 0) + 1
-    fits = {}
-    for tag, idx in chans:
+
+    def fit_channel(idx):
         f = fiji_out / f"psf_c{idx}.tif"
         with tifffile.TiffFile(f) as t:
             psf = t.asarray()
             ij = t.imagej_metadata or {}
             xres = t.pages[0].tags["XResolution"].value
         voxel_nm = [1000 * xres[1] / xres[0], 1000 * xres[1] / xres[0], 1000 * float(ij.get("spacing", meta["voxel_um"][2]))]
-        fits[tag] = (fit_psf(psf, voxel_nm), voxel_nm)
-        write_if_changed(s.folder / f"psf_{tag}.tif", f.read_bytes())
+        return fit_psf(psf, voxel_nm), voxel_nm, f
 
-    ref_centre = np.array(fits[ref_tag][0]["centre_nm"])
+    fits = {}
+    for tag, idx in chans:
+        fit, voxel_nm, f = fit_channel(idx)
+        fits[tag] = (fit, voxel_nm)
+        write_if_changed(s.folder / f"psf_{tag}.tif", f.read_bytes())
+    ref_fit = fits[ref_tag][0] if a.index == 0 else fit_channel(ref_index)[0]
+    ref_centre = np.array(ref_fit["centre_nm"])
+    if a.index == 0:
+        ref_fwhm = ref_fit["fwhm_nm"]
+    else:
+        log(f"reference {ref_tag}, FWHM here {[round(v) for v in ref_fit['fwhm_nm']]} nm, "
+            f"in the first acquisition {[round(v) for v in ref_fwhm]} nm")
+
     channels_yaml = y.get("channels") or {}
     bead_nm = y.get("bead_nm")
     bead_nm = float(bead_nm) if isinstance(bead_nm, (int, float)) else None
@@ -266,14 +340,14 @@ def run(s: Session, force: bool = False, p: B.Params | None = None) -> None:
                           sum("missing-channel" not in b.reasons for b in beads),
                           "rejections": rejections, "params": {k: v for k, v in vars(p).items()},
                           "population": population},
-            "acquisition": {"file": file.name, "series": series},
+            "acquisition": {"file": a.file.name, "series": a.series},
         }
+        if a.index > 0:
+            # the shift is against this acquisition's copy of the reference; how alike the two copies are
+            doc["reference_copy"] = {"name": names[ref_index], "fwhm_nm": ref_fit["fwhm_nm"],
+                                     "fwhm_nm_first_acquisition": ref_fwhm}
         write_if_changed(s.folder / f"psf_{tag}.json", (json.dumps(doc, indent=1) + "\n").encode("utf-8"))
-    draw_cross_sections(s)
-    # outputs are only rewritten when they change, so their mtimes cannot tell what is up to date: a stamp in work/ does
-    stamp = s.work / "done"
-    stamp.touch()
-    os.utime(stamp, (started, started))
+    return ref_tag, ref_fwhm
 
 
 # --- psf.csv ---------------------------------------------------------------------------------
@@ -282,13 +356,13 @@ def table() -> None:
     rows = []
     for s in sessions():
         y = s.yaml()
-        for js in sorted(s.folder.glob("psf_*.json"), key=lambda f: int(f.stem.split("_")[1])):
+        for js in sorted(s.folder.glob("psf_*.json"), key=lambda f: tag_key(f.stem.split("_")[1])):
             tag = js.stem.split("_")[1]
             d = json.loads(js.read_text(encoding="utf-8"))
             ch = (y.get("channels") or {}).get(tag) or {}
             row = {"session": s.name, "date": s.date, "scope": s.scope, "objective": s.objective, "path": s.path,
                    "channel": tag, "collar": y.get("collar", ""), "reference_channel": y.get("reference_channel", ""),
-                   "excitation_nm": tag, "emission": ch.get("emission", ""), "beads": d["beads"],
+                   "excitation_nm": tag_nm(tag), "emission": ch.get("emission", ""), "beads": d["beads"],
                    "bead_nm": "" if d.get("bead_nm") is None else f"{d['bead_nm']:g}",
                    "method": d["method"], "version": d["version"]}
             for key, col in (("voxel_nm", "voxel"), ("raw_voxel_nm", "raw_voxel"), ("fwhm_nm", "fwhm"),

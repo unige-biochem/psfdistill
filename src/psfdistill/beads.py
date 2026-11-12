@@ -35,6 +35,23 @@ class Params:
     shift_tolerance_um: float = 0.15    # per-channel position within this of the population shift
     min_template_ncc: float = 0.9       # resemblance to the median bead, robustly rescaled below
     saturation: int | None = None       # raw value meaning saturated; None = dtype max
+    # The central field only, where the PSF is at its best: off-axis aberrations and lateral colour
+    # grow towards the edge and would widen the median. A fraction of the image width, so every
+    # objective is measured over the same part of its field. None: the whole field.
+    field_fraction: float | None = 0.25     # radius, x the image width
+    max_beads: int | None = 200         # the single beads nearest the centre; more add little to a median
+
+
+def field_radius_um(shape_yx, voxel_um, p: Params) -> float:
+    """Radius of the central field, µm."""
+    ny, nx = shape_yx
+    return np.inf if p.field_fraction is None else p.field_fraction * min(ny * voxel_um[1], nx * voxel_um[0])
+
+
+def off_axis_um(zyx_px, shape_yx, voxel_um) -> float:
+    """Lateral distance from the image centre, µm."""
+    ny, nx = shape_yx
+    return float(np.hypot((zyx_px[1] - (ny - 1) / 2) * voxel_um[1], (zyx_px[2] - (nx - 1) / 2) * voxel_um[0]))
 
 
 @dataclass
@@ -224,8 +241,11 @@ def select(stack: np.ndarray, beads: list[Bead], voxel_um, ref_channel: int, p: 
     """Flag, in `reasons`, every bead that should not be averaged. Returns the population figures."""
     nz, nc, ny, nx = stack.shape
     vz, vy, vx = voxel_um[2], voxel_um[1], voxel_um[0]
+    radius = field_radius_um((ny, nx), voxel_um, p)
     for b in beads:
         z, y, x = b.zyx_px
+        if off_axis_um(b.zyx_px, (ny, nx), voxel_um) > radius:
+            b.reasons.append("off-centre")
         if min(y * vy, (ny - 1 - y) * vy, x * vx, (nx - 1 - x) * vx) < p.xy_margin_um:
             b.reasons.append("border")
         if min(z * vz, (nz - 1 - z) * vz) < p.z_margin_um:
@@ -236,7 +256,7 @@ def select(stack: np.ndarray, beads: list[Bead], voxel_um, ref_channel: int, p: 
             b.reasons.append("missing-channel")
 
     # Population figures from the detections seen in every channel and not saturated: the beads.
-    pool = [b for b in beads if "missing-channel" not in b.reasons and not b.saturated]
+    pool = [b for b in beads if not {"missing-channel", "off-centre"} & set(b.reasons) and not b.saturated]
     if len(pool) < 5:
         pool = beads
     mode = np.array([_mode_log(np.array([b.channel_brightness[c] for b in pool])) for c in range(nc)])
@@ -288,6 +308,11 @@ def select(stack: np.ndarray, beads: list[Bead], voxel_um, ref_channel: int, p: 
         if np.isfinite(b.template_ncc) and b.template_ncc < ncc_cut:
             b.reasons.append("shape")
 
-    return {"brightness_mode": mode.tolist(), "lateral_sigma_median_px": sig_med,
+    if p.max_beads is not None:
+        singles = sorted((b for b in beads if not b.reasons), key=lambda b: off_axis_um(b.zyx_px, (ny, nx), voxel_um))
+        for b in singles[p.max_beads:]:
+            b.reasons.append("surplus")
+
+    return {"field_radius_um": None if np.isinf(radius) else radius, "brightness_mode": mode.tolist(), "lateral_sigma_median_px": sig_med,
             "channel_shift_median_um": shift_med.tolist(), "channel_shift_cut_um": shift_cut.tolist(),
             "ncc_cut": ncc_cut}

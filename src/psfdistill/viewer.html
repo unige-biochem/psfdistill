@@ -120,7 +120,9 @@ td.grp, th.gl { border-left: 1px solid var(--border); }
 const DATA = /*DATA*/null;
 
 const COLOURS = [[420, '#6250d6'], [500, '#1baf7a'], [590, '#eda100'], [700, '#e34948']];
-const colourOf = (tag) => (COLOURS.find(([lim]) => +tag < lim) || COLOURS[COLOURS.length - 1])[1];
+const colourOf = (tag) => (COLOURS.find(([lim]) => parseInt(tag, 10) < lim) || COLOURS[COLOURS.length - 1])[1];
+// `577-647`: a line shared by two channels of the session, told apart by the emission filter's centre
+const label = (tag) => { const [ex, em] = String(tag).split('-'); return em ? `${ex} nm, em ${em}` : `${ex} nm`; };
 const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const fmt = (v, d = 0) => (v === null || v === undefined || Number.isNaN(v) ? '–' : Number(v).toFixed(d));
@@ -190,8 +192,8 @@ function render() {
   const ov = s.channels.map((c) => [arrays(c).xz, rgbOf(colourOf(c.tag))]);
   draw(document.getElementById('ov'), null, nx, nz, px * vx, px * vz, ov);
   document.getElementById('ov-legend').innerHTML = s.channels.map((c) =>
-    `<span class="chip"><span class="key" style="background:${colourOf(c.tag)}"></span>${esc(c.tag)} nm</span>`).join('');
-  document.getElementById('xy-title').textContent = `XY, ${ch.tag} nm`;
+    `<span class="chip"><span class="key" style="background:${colourOf(c.tag)}"></span>${esc(label(c.tag))}</span>`).join('');
+  document.getElementById('xy-title').textContent = `XY, ${label(ch.tag)}`;
   profiles(s);
   table(s);
   document.getElementById('foot').innerHTML =
@@ -200,7 +202,7 @@ function render() {
 
 function profiles(s) {
   document.getElementById('prof-legend').innerHTML = s.channels.map((c) =>
-    `<span class="chip"><span class="key" style="background:${colourOf(c.tag)}"></span>${esc(c.tag)} nm</span>`).join('') +
+    `<span class="chip"><span class="key" style="background:${colourOf(c.tag)}"></span>${esc(label(c.tag))}</span>`).join('') +
     '<span>dots: measured · line: fit</span>';
   ['x', 'y', 'z'].forEach((axis, k) => {
     const svg = document.getElementById('p' + axis), W = 300, H = 170, L = 34, B = 22, T = 16;
@@ -239,7 +241,7 @@ function table(s) {
     <th class="grp" colspan="3">Point source, nm</th><th class="grp" colspan="3">Shift from ${esc(s.reference)} nm, nm</th>
     <th class="grp" colspan="3">Fit R²</th></tr><tr>${'<th class="gl">x</th><th>y</th><th>z</th>'.repeat(5)}</tr></thead>`;
   const none = [null, null, null];
-  const rows = s.channels.map((c) => `<tr><td class="l"><span class="chip"><span class="key" style="background:${colourOf(c.tag)}"></span>${esc(c.tag)} nm</span></td>
+  const rows = s.channels.map((c) => `<tr><td class="l"><span class="chip"><span class="key" style="background:${colourOf(c.tag)}"></span>${esc(label(c.tag))}</span></td>
     ${[c.fwhm_nm, c.expected_fwhm_nm || none, c.theory_fwhm_nm || none, c.shift_nm].map((v) =>
       v.map((x, i) => `<td${i ? '' : ' class="grp"'}>${fmt(x)}</td>`).join('')).join('')}
     ${c.r2.map((x, i) => `<td${i ? '' : ' class="grp"'}>${fmt(x, 3)}</td>`).join('')}</tr>`).join('');
@@ -262,7 +264,7 @@ function selectSession(name) {
   state.session = name; state.z = null; cache = new Map();
   const s = DATA.sessions.find((x) => x.name === name);
   document.getElementById('channels').innerHTML = s.channels.map((c) =>
-    `<button data-tag="${esc(c.tag)}" aria-pressed="false"><span class="chip"><span class="key" style="background:${colourOf(c.tag)}"></span>${esc(c.tag)} nm</span></button>`).join('');
+    `<button data-tag="${esc(c.tag)}" aria-pressed="false"><span class="chip"><span class="key" style="background:${colourOf(c.tag)}"></span>${esc(label(c.tag))}</span></button>`).join('');
   document.querySelectorAll('#channels button').forEach((b) => b.onclick = () => { state.channel = b.dataset.tag; render(); });
   document.getElementById('links').innerHTML =
     `<a href="${esc(s.folder_url)}" target="_top">Session folder</a> · <a href="${esc(s.raw_url)}" target="_top">raw data</a>`;

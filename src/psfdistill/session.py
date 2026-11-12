@@ -123,6 +123,23 @@ def scope_lines(scope: str) -> list[int]:
         return []
 
 
+def tag_nm(tag: str) -> int:
+    """The excitation wavelength of a channel tag: `488`, or `577-647` when two channels of a session
+    share a line and the emission filter's centre tells them apart."""
+    return int(str(tag).split("-")[0])
+
+
+def tag_key(tag: str) -> tuple[int, int]:
+    """Sort key of a channel tag: by excitation, then emission."""
+    ex, _, em = str(tag).partition("-")
+    return int(ex), int(em or 0)
+
+
+def tag_label(tag: str) -> str:
+    ex, _, em = str(tag).partition("-")
+    return f"{ex} nm, em {em}" if em else f"{ex} nm"
+
+
 def channel_tag(scope: str, excitation_nm: float | None, name: str = "") -> str:
     """Excitation wavelength in nm, snapped to the scope's light lines when they are known.
 
@@ -149,7 +166,7 @@ def draft_yaml(session: Session, meta: dict, acquisition_file: str, series: int)
         if ch.get("fluor"):
             entry["fluor"] = ch["fluor"]
         channels[tag] = entry
-    reference = min(channels, key=lambda t: abs(int(t) - 488))
+    reference = min(channels, key=lambda t: abs(tag_nm(t) - 488))
     doc = {
         "beads": "TetraSpeck",
         "bead_nm": 200,                     # the facility's beads: 200 nm TetraSpeck, always

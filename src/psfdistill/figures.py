@@ -12,6 +12,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy import ndimage as ndi
 
+from .session import tag_label
+
 PAGE_WIDTH_PX = 700
 
 
@@ -84,13 +86,15 @@ def cross_sections(psfs: list[tuple[str, np.ndarray]], voxel_nm, fwhm_nm: list[l
                          color="white", fontsize=6.5, ha="center", va="bottom")
             fig.figimage(rgb, xo=x0, yo=height - (y + label + rows_px), origin="upper", resize=False)
             fig.text((x0 + 1) / PAGE_WIDTH_PX, 1 - (y + label - 3) / height,
-                     f"{tag} nm  {view}" if view == "XY" else view, fontsize=7.5, va="bottom")
+                     f"{tag_label(tag)}  {view}" if view == "XY" else view, fontsize=7.5, va="bottom")
             y += label + rows_px
     return _png(fig)
 
 
-def selection(mip: np.ndarray, beads, crops_kept, crops_rejected, title: str, xz_aspect: float = 1.0) -> bytes:
-    """Where the beads are and why each was kept or not, with examples of both."""
+def selection(mip: np.ndarray, beads, crops_kept, crops_rejected, title: str, xz_aspect: float = 1.0,
+              field: tuple[float, float, float] | None = None) -> bytes:
+    """Where the beads are and why each was kept or not, with examples of both. `field`: the central
+    field the beads were taken from, (y, x, radius) in pixels."""
     colours = {"single": "#2ca02c", "brightness": "#d62728", "neighbour": "#ff7f0e", "other": "#7f7f7f"}
 
     def kind(b):
@@ -109,6 +113,8 @@ def selection(mip: np.ndarray, beads, crops_kept, crops_rejected, title: str, xz
     ax.imshow(mip, cmap="gray", vmin=lo, vmax=hi)
     for b in real:
         ax.plot(b.zyx_px[2], b.zyx_px[1], "o", mfc="none", mec=colours[kind(b)], ms=5, mew=0.8)
+    if field and np.isfinite(field[2]):
+        ax.add_patch(plt.Circle((field[1], field[0]), field[2], fill=False, ec="#1f77b4", lw=1, ls="--"))
     ax.set_xticks([]), ax.set_yticks([])
     counts = {k: sum(kind(b) == k for b in real) for k in colours}
     ax.set_title("  ".join(f"{k}: {v}" for k, v in counts.items()) + f"   (+{len(beads) - len(real)} faint, not in every channel)",
