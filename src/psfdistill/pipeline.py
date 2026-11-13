@@ -121,19 +121,30 @@ def acquisitions(s: Session) -> list[Acquisition]:
     return [Acquisition(0, files[0], 0)]
 
 
+def z_step_um(s: Session) -> float | None:
+    """The z spacing session.yaml gives, for a raw file that does not (`z_step_um`); None otherwise."""
+    z = s.yaml().get("z_step_um")
+    return float(z) if isinstance(z, (int, float)) and z > 0 else None
+
+
 def export(s: Session, a: Acquisition, force: bool = False) -> dict:
     work = a.work(s)
     work.mkdir(parents=True, exist_ok=True)
     tif, meta_file = work / "stack.tif", work / "stack.json"
-    if force or not tif.exists() or not meta_file.exists() or json.loads(meta_file.read_text())["file"] != str(a.file) \
-            or json.loads(meta_file.read_text())["series"] != a.series or a.file.stat().st_mtime > tif.stat().st_mtime:
-        out = run_fiji("export_stack.groovy", {"input": a.file.as_posix(), "series": a.series, "output": tif.as_posix()})
+    z = z_step_um(s)
+    old = json.loads(meta_file.read_text()) if meta_file.exists() else None
+    if force or not tif.exists() or old is None or old["file"] != str(a.file) or old["series"] != a.series \
+            or old.get("z_step_um") != z or a.file.stat().st_mtime > tif.stat().st_mtime:
+        out = run_fiji("export_stack.groovy", {"input": a.file.as_posix(), "series": a.series,
+                                               "output": tif.as_posix(), "z_step_um": z or 0})
         line = next(l for l in out.splitlines() if "metadata = " in l)
         meta_file.write_text(line.split("metadata = ", 1)[1], encoding="utf-8")
     meta = json.loads(meta_file.read_text(encoding="utf-8"))
     yaml_file = s.folder / "session.yaml"
     if not yaml_file.exists():
         write_if_changed(yaml_file, draft_yaml(s, meta, a.file.name, a.series).encode("utf-8"))
+    if meta["voxel_um"][2] is None:
+        raise RuntimeError(f"{s.name}: {a.file.name} gives no z spacing; set z_step_um (µm) in session.yaml")
     return meta
 
 
@@ -268,8 +279,11 @@ def run_acquisition(s: Session, a: Acquisition, ref_tag: str | None, ref_fwhm, f
     fiji_out = work / "fiji"
     if fiji_out.exists():
         shutil.rmtree(fiji_out)
+    # With a z spacing from session.yaml, the beads are averaged from the exported stack, which carries
+    # it: the raw file would be opened without one.
+    source, series = (work / "stack.tif", 0) if z_step_um(s) else (a.file, a.series)
     run_fiji("average_psf.groovy", {
-        "input": a.file.as_posix(), "series": a.series, "spots_csv": (work / "spots.csv").as_posix(),
+        "input": source.as_posix(), "series": series, "spots_csv": (work / "spots.csv").as_posix(),
         "trackmate_file": (work / "beads.xml").as_posix(), "output_dir": fiji_out.as_posix(),
         "psf_size_x": 128, "psf_size_y": 128, "psf_size_z": 128,
         "voxel_size_x": 0, "voxel_size_y": 0, "voxel_size_z": 0, "n_threads": 8})

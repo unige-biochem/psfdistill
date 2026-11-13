@@ -1,11 +1,14 @@
 #@ File (label = "Acquisition", style = "open") input
 #@ Integer (label = "Series", value = 0) series
 #@ File (label = "Output TIFF", style = "save") output
+#@ Double (label = "Z spacing, um (0 = from the file)", value = 0) z_step_um
 #@output String metadata
 
 // Opens one series of an acquisition with Bio-Formats and saves it as an ImageJ hyperstack TIFF,
 // so that the Python side can read the pixels without a Bio-Formats of its own.
 // Returns, as JSON, the grid and the channel metadata.
+// A z spacing given here replaces the file's, in the TIFF and in the metadata: some readers give none
+// (Bio-Formats' MetaXpress HTD reader).
 import ij.IJ
 import loci.plugins.BF
 import loci.plugins.in.ImporterOptions
@@ -19,6 +22,7 @@ opts.setId(input.absolutePath)
 opts.setSeriesOn(series, true)
 opts.setVirtual(false)
 def imp = BF.openImagePlus(opts)[0]
+if (z_step_um > 0) imp.calibration.pixelDepth = z_step_um
 output.parentFile.mkdirs()
 IJ.saveAsTiff(imp, output.absolutePath)
 
@@ -44,7 +48,8 @@ metadata = JsonOutput.toJson([
         file: input.absolutePath, series: series, image_name: meta.getImageName(series),
         size: [r.sizeX, r.sizeY, r.sizeZ, r.sizeC, r.sizeT],
         voxel_um: [um(meta.getPixelsPhysicalSizeX(series)), um(meta.getPixelsPhysicalSizeY(series)),
-                   um(meta.getPixelsPhysicalSizeZ(series))],
+                   z_step_um > 0 ? z_step_um : um(meta.getPixelsPhysicalSizeZ(series))],
+        z_step_um: z_step_um > 0 ? z_step_um : null,
         pixel_type: r.pixelType, acquisition_date: meta.getImageAcquisitionDate(series)?.value,
         channels: channels, objective: objective, tiff: output.absolutePath])
 r.close()

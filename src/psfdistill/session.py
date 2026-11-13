@@ -174,8 +174,11 @@ def draft_yaml(session: Session, meta: dict, acquisition_file: str, series: int)
         "acquisition": {"file": acquisition_file, "series": series},
         "channels": channels,
     }
+    if meta["voxel_um"][2] is None:
+        doc["z_step_um"] = None             # the raw file gives no z spacing: a person fills it in
     head = ("# Drafted by psfdistill from the raw metadata. Check it, and add what it cannot know:\n"
-            "# operator, mounting, temperature_c, collar (if the objective has one; `unknown` if not noted), notes.\n")
+            "# operator, mounting, temperature_c, collar (if the objective has one; `unknown` if not noted), notes;\n"
+            "# z_step_um, the z spacing in µm, when the raw file gives none (drafted empty then).\n")
     return head + yaml.safe_dump(doc, sort_keys=False, allow_unicode=True)
 
 

@@ -52,7 +52,9 @@ and `docs/library.md` in
    `acquisition: {file, series}` in `session.yaml`. Otherwise `session.yaml` is drafted from the
    metadata; complete it (operator, beads, collar...) and run again. Channels that needed two
    acquisitions (two dichroics) go under `acquisitions:`, each later one repeating the reference
-   channel; the format is in `docs/measurements.md` of the site repo.
+   channel; the format is in `docs/measurements.md` of the site repo. A raw file that gives no z
+   spacing (a MetaXpress `.HTD` plate) stops the run until `z_step_um` is set; the beads are then
+   averaged from the exported stack, which carries it.
 4. Check `beads.png` in the session folder: which beads were averaged and why the others were not.
 
 `uv run psfdistill status` lists the sessions; `uv run psfdistill run <session>` reprocesses one.
