@@ -1,7 +1,7 @@
 """psfdistill: inbox -> session raw/ -> PSFs, fits, pictures -> psf.csv.
 
     uv run psfdistill               import the inbox, process every session not done yet, rebuild psf.csv
-    uv run psfdistill run NAME...   (re)process the named sessions
+    uv run psfdistill run NAME...   (re)process the named sessions; a trial: run _extra/NAME
     uv run psfdistill table         rebuild psf.csv only
     uv run psfdistill figures [NAME...]  redraw cross-sections.png from the saved PSFs
     uv run psfdistill status        list the sessions and what they have

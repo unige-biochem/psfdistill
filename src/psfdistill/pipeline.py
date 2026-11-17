@@ -232,7 +232,15 @@ def draw_cross_sections(s: Session) -> None:
 
 def run(s: Session, force: bool = False, p: B.Params | None = None) -> None:
     started = time.time()
-    p = p or B.Params()
+    # session.yaml `selection:` overrides the bead-selection thresholds for that session, e.g.
+    # `detection_snr: 40` where a crowd of faint specks would otherwise outnumber the beads
+    overrides = s.yaml().get("selection") or {}
+    unknown = set(overrides) - set(vars(B.Params()))
+    if unknown:
+        raise RuntimeError(f"{s.name}: session.yaml selection: no parameter {', '.join(sorted(unknown))}")
+    p = p or B.Params(**{k: tuple(v) if isinstance(v, list) else v for k, v in overrides.items()})
+    if overrides:
+        log(f"{s.name}: selection overrides {overrides}")
     problems = s.check()
     if problems:
         log(f"{s.name}: " + "; ".join(problems))

@@ -56,7 +56,12 @@ def _fit_profile(profile: np.ndarray, i0: int, window: float):
 def fit_psf(psf: np.ndarray, voxel_nm, window: float = 1.5) -> dict:
     """psf is (z, y, x); voxel_nm is [x, y, z]. Returns fwhm, r2 and centre, each as [x, y, z]."""
     smooth = ndi.uniform_filter(psf.astype(np.float64), 3)
-    pz, py, px = np.unravel_index(np.argmax(smooth), psf.shape)
+    # The beads are re-centred on the middle of the box, so the peak is looked for in its central
+    # half: where the box reaches past the stack, its edge planes are a median of few, partial beads,
+    # and can outshine the PSF itself (a 128-plane box on an 82-plane stack, 2026-11-17).
+    q = [n // 4 for n in psf.shape]
+    core = smooth[q[0]:psf.shape[0] - q[0], q[1]:psf.shape[1] - q[1], q[2]:psf.shape[2] - q[2]]
+    pz, py, px = (int(i) + o for i, o in zip(np.unravel_index(np.argmax(core), core.shape), q))
     profiles = {"x": psf[pz, py, :], "y": psf[pz, :, px], "z": psf[:, py, px]}
     peaks = {"x": px, "y": py, "z": pz}
     dims = {"x": psf.shape[2], "y": psf.shape[1], "z": psf.shape[0]}

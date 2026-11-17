@@ -40,8 +40,16 @@ class Session:
         return self.folder.name
 
     @property
+    def extra(self) -> bool:
+        """A trial kept in data/psf/_extra/: never listed, run by name only."""
+        return self.folder.parent.name == "_extra"
+
+    @property
     def parts(self) -> list[str]:
         parts = self.name.split("_")
+        # a trial may say what sets it apart in a last field, `…_disk_collar-0p14`
+        if self.extra and len(parts) == 7:
+            parts = parts[:6]
         if len(parts) != 6 or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", parts[0]):
             raise ValueError(f"{self.name}: not <date>_<lab>_<kind>_<name>_<objective>_<path>")
         return parts
