@@ -88,8 +88,13 @@ class Session:
 
     @property
     def modality(self) -> str:
-        # a spinning disk's pinholes are about one Airy unit: widefield-like resolution
-        return "confocal" if self.path.startswith("confocal") else "widefield"
+        """The theory to compare with (theory_fwhm_nm). A spinning disk's pinholes are about one Airy
+        unit: widefield-like resolution. A point scanner (path `confocal…`) takes the confocal values,
+        unless session.yaml gives `pinhole_au` of 1 or more, which resolves like widefield too."""
+        if not self.path.startswith("confocal"):
+            return "widefield"
+        au = self.yaml().get("pinhole_au")
+        return "widefield" if isinstance(au, (int, float)) and au >= 1 else "confocal"
 
     @staticmethod
     def identity_of(scope: str) -> dict:
@@ -148,16 +153,26 @@ def tag_label(tag: str) -> str:
     return f"{ex} nm, em {em}" if em else f"{ex} nm"
 
 
-def channel_tag(scope: str, excitation_nm: float | None, name: str = "") -> str:
+def channel_tag(scope: str, excitation_nm: float | None, name: str = "",
+                emission_nm: float | None = None) -> str:
     """Excitation wavelength in nm, snapped to the scope's light lines when they are known.
 
     Without an excitation wavelength in the metadata, the first three-digit number of the channel
-    name is taken (SlideBook names its channels after the laser line: c488s).
+    name is taken (SlideBook names its channels after the laser line: c488s); failing that, the
+    scope's line just below the emission (NIS-Elements names a channel after its filter set, `FITC`,
+    and gives only the emission: 525 nm on Dobby is the 488 line).
     """
     lines = scope_lines(scope)
     if excitation_nm is None:
         m = re.search(r"(?<!\d)(\d{3})(?!\d)", name or "")
-        return m.group(1) if m else (name or "")
+        if m:
+            # snapped like a metadata value: `Alx647` on a 640 line is 640
+            return str(min(lines, key=lambda l: abs(l - int(m.group(1))))) if lines else m.group(1)
+        below = [l for l in lines if emission_nm and l < emission_nm]
+        if below:
+            return str(max(below))
+        raise ValueError(f"channel {name!r}: no excitation in the metadata, no wavelength in its name "
+                         "and no scope line below its emission; write `channels:` in session.yaml by hand")
     if lines:
         return str(min(lines, key=lambda l: abs(l - excitation_nm)))
     return str(int(round(excitation_nm)))
@@ -167,7 +182,7 @@ def draft_yaml(session: Session, meta: dict, acquisition_file: str, series: int)
     """A session.yaml with what the raw metadata gives; the rest is left for a person to add."""
     channels = {}
     for ch in meta["channels"]:
-        tag = channel_tag(session.scope, ch["excitation_nm"], ch["name"])
+        tag = channel_tag(session.scope, ch["excitation_nm"], ch["name"], ch.get("emission_nm"))
         entry = {"name": ch["name"]}
         if ch.get("emission_nm"):
             entry["emission_nm"] = int(round(ch["emission_nm"]))
