@@ -1,6 +1,7 @@
-"""From a bead acquisition to the session's PSFs, fits and pictures, and from all sessions to psf.csv.
+"""From a bead acquisition to the session's PSFs, fits and pictures, and, in the facility mode, from
+all sessions to psf.csv and the viewer.
 
-Steps of one session (intermediates in config.WORK, results in the session folder):
+Steps of one session (intermediates in Session.work, results in the session folder):
 
 1. export   Fiji (Bio-Formats) writes the acquisition as a TIFF hyperstack, with its metadata.
 2. select   Python detects the beads, measures them in every channel and keeps the single ones.
@@ -29,7 +30,7 @@ import yaml
 
 from . import __version__, beads as B, config, figures
 from .fit import expected_fwhm_nm, fit_psf, theory_fwhm_nm
-from .session import Session, draft_yaml, sessions, tag_key, tag_nm
+from .session import Session, draft_yaml, sessions, tag_key, tag_nm, valid_tag
 
 RAW_SKIP = {".xml", ".yaml", ".yml", ".md", ".txt", ".json", ".csv", ".png", ".url", ".lnk"}
 
@@ -143,6 +144,10 @@ def export(s: Session, a: Acquisition, force: bool = False) -> dict:
     yaml_file = s.folder / "session.yaml"
     if not yaml_file.exists():
         write_if_changed(yaml_file, draft_yaml(s, meta, a.file.name, a.series).encode("utf-8"))
+        if not s.facility:
+            # the microscope is described there, and the draft only guesses: a person checks it first
+            raise RuntimeError(f"{s.name}: drafted {yaml_file} from the metadata; check it, fill in what "
+                               "it leaves empty (na, immersion, modality, beads), and run again")
     if meta["voxel_um"][2] is None:
         raise RuntimeError(f"{s.name}: {a.file.name} gives no z spacing; set z_step_um (µm) in session.yaml")
     return meta
@@ -155,6 +160,9 @@ def channel_map(s: Session, meta: dict, a: Acquisition) -> list[tuple[str, int]]
     chans = s.yaml().get("channels") or {}
     out = []
     for tag, entry in chans.items():
+        if not valid_tag(tag):
+            raise RuntimeError(f"{s.name}: session.yaml channel {tag!r}: a channel's key is its excitation "
+                               "line in nm, e.g. '488' (or '577-647' when two channels share a line)")
         entry = entry or {}
         if int(entry.get("acquisition", 1)) - 1 != a.index:
             continue
@@ -338,7 +346,7 @@ def run_acquisition(s: Session, a: Acquisition, ref_tag: str | None, ref_fwhm, f
             # a filter written as centre/width, e.g. "ET525/50m": its centre
             m = re.search(r"(\d{3})/\d+", str(entry["emission"]))
             em = int(m.group(1)) if m else None
-        theory = theory_fwhm_nm(s.na, em, s.immersion, s.modality) if em and s.immersion else None
+        theory = theory_fwhm_nm(s.na, em, s.immersion, s.modality) if em and s.immersion and s.na else None
         doc = {
             "voxel_nm": voxel_nm,
             "raw_voxel_nm": raw_voxel_nm,
@@ -369,6 +377,10 @@ def run_acquisition(s: Session, a: Acquisition, ref_tag: str | None, ref_fwhm, f
             doc["reference_copy"] = {"name": names[ref_index], "fwhm_nm": ref_fit["fwhm_nm"],
                                      "fwhm_nm_first_acquisition": ref_fwhm}
         write_if_changed(s.folder / f"psf_{tag}.json", (json.dumps(doc, indent=1) + "\n").encode("utf-8"))
+        expected = doc["expected_fwhm_nm"]
+        log(f"{tag}: FWHM x/y/z {'/'.join(f'{v:.0f}' for v in fit['fwhm_nm'])} nm"
+            + (f", expected {'/'.join(f'{v:.0f}' for v in expected)}" if expected else "")
+            + f", {n_beads} beads")
     return ref_tag, ref_fwhm
 
 
@@ -449,6 +461,9 @@ def write_viewer(html: str) -> None:
 def import_inbox() -> list[Session]:
     """Copy each inbox folder named like a session into its raw/, adding files, never overwriting."""
     new = []
+    if config.INBOX is None or not config.INBOX.exists():
+        log(f"no inbox ({config.INBOX or 'none configured'})")
+        return new
     for f in sorted(config.INBOX.iterdir()):
         if not f.is_dir():
             continue

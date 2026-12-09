@@ -7,9 +7,10 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import tifffile
+from psfdistill import config
 from psfdistill.fit import fit_psf
 
-lib = Path(r"E:\Université de Genève\biochem-ipa - Documents\data\psf")
+lib = config.PSF_ROOT           # a facility series: needs the facility mode
 series = sorted(f for f in (lib / "_extra").glob("2026-11-17_dudin_scope_sdc-nikon_60x-120-water_disk_collar-*")
                 if f.is_dir())
 ref = lib / "2026-11-16_dudin_scope_sdc-nikon_60x-120-water_disk"

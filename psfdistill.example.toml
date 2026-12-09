@@ -1,0 +1,15 @@
+# Copy to psfdistill.toml (kept out of git) to change a setting. Without that file, psfdistill runs
+# standalone: `uv run psfdistill run <folder>`.
+
+[fiji]
+# Java heap for the Fiji steps; the 128-pixel averaging box of a few hundred beads needs several GB.
+# The environment variable PSFDISTILL_FIJI_HEAP wins over this.
+heap = "8G"
+
+# The facility mode, for the UNIGE Biochemistry imaging site only: sessions in a SharePoint library
+# synced by OneDrive, keyed by the site's scopes, an inbox, psf.csv and a viewer rebuilt on every run.
+# Leave the table out to run standalone.
+# [facility]
+# library = 'E:\path\to\the synced library'
+# library_url = "https://<tenant>.sharepoint.com/teams/<site>/<library>"
+# inbox = 'I:\path\to\the inbox'

@@ -2,3 +2,5 @@ work/
 .venv/
 __pycache__/
 *.pyc
+psfdistill.toml
+*.lnk
